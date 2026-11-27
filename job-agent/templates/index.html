@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Job Agent Dashboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script defer src="{{ url_for('static', filename='script.js') }}"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true"><span></span></span>
+        <span>Job Agent</span>
+      </div>
+      <div class="dashboard-user">
+        <span class="user-icon" aria-hidden="true">{{ current_user.full_name[:1]|upper }}</span>
+        <span class="user-name">{{ current_user.full_name }}</span>
+        <form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="button secondary small" type="submit">Sign out</button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="overview" aria-labelledby="page-title">
+      <div class="overview-main">
+        <div>
+          <h1 id="page-title">Application dashboard</h1>
+          <p>Set up and monitor your LinkedIn application agent.</p>
+        </div>
+        <div class="agent-controls" aria-label="Agent controls">
+          <span class="status-pill" id="agent-status" data-state="loading" aria-live="polite">Connecting</span>
+          <button class="button primary" id="start-agent" type="button" disabled>
+            <span class="play-icon" aria-hidden="true"></span><span>Start Agent</span>
+          </button>
+          <button class="button secondary" id="stop-agent" type="button" disabled>
+            <span class="stop-icon" aria-hidden="true"></span><span>Stop Agent</span>
+          </button>
+        </div>
+      </div>
+      <p id="review-message" class="review-message" role="status" hidden>
+        Review the application in Chromium. You can submit it or close the application there.
+      </p>
+      <p id="agent-message" class="feedback" role="status" hidden></p>
+      <p id="agent-requirements" class="field-note" hidden></p>
+    </section>
+
+    <section class="stats-section" aria-labelledby="stats-title">
+      <div class="section-title">
+        <h2 id="stats-title">Application statistics</h2>
+        <p>Latest run</p>
+      </div>
+      <dl class="stats-grid">
+        <div class="stat-card attempts">
+          <dt>Attempts</dt>
+          <dd id="stat-attempts">—</dd>
+        </div>
+        <div class="stat-card submitted">
+          <dt>Submitted</dt>
+          <dd id="stat-submitted">—</dd>
+        </div>
+        <div class="stat-card failed">
+          <dt>Failed</dt>
+          <dd id="stat-failed">—</dd>
+        </div>
+        <div class="stat-card review">
+          <dt>Manual review</dt>
+          <dd id="stat-review_required">—</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="card current-job" aria-labelledby="current-job-heading">
+      <div class="card-header current-job-header">
+        <div>
+          <h2 id="current-job-heading">Current Job Analysis</h2>
+          <p id="current-job-message" role="status">Start the agent to view current job details, resume compatibility and a personalized cover letter.</p>
+        </div>
+        <span class="status-pill" id="current-job-status" role="status" hidden></span>
+      </div>
+      <div id="current-job-details" hidden>
+        <h3 id="current-job-title"></h3>
+        <div class="current-job-meta">
+          <span id="current-job-company"></span>
+          <span id="current-job-location"></span>
+          <a id="current-job-url" target="_blank" rel="noopener noreferrer" hidden>View original posting</a>
+        </div>
+      </div>
+      <div class="job-tools-grid current-job-results" id="current-job-results" hidden>
+        <section aria-labelledby="current-match-heading">
+          <h3 id="current-match-heading">Resume compatibility</h3>
+          <p class="field-note" id="current-match-note" role="status"></p>
+          <div class="job-tool-results" id="current-match" hidden>
+            <div class="compatibility-summary">
+              <strong id="current-compatibility-percentage"></strong>
+              <span class="status-pill" id="current-compatibility-band"></span>
+              <progress id="current-compatibility-progress" max="100" value="0" aria-label="Current job skill keyword overlap"></progress>
+            </div>
+            <div>
+              <h3>Matching skills</h3>
+              <ul class="analysis-skills" id="current-matching-skills"></ul>
+              <p class="field-note" id="current-no-matching-skills" hidden>No detected skills matched.</p>
+            </div>
+            <div>
+              <h3>Resume skills absent from the job description</h3>
+              <ul class="analysis-skills unmatched-skills" id="current-unmatched-skills"></ul>
+              <p class="field-note" id="current-no-unmatched-skills" hidden>No unmatched skills.</p>
+            </div>
+          </div>
+        </section>
+        <section aria-labelledby="current-letter-heading">
+          <h3 id="current-letter-heading">Job-specific cover letter</h3>
+          <p class="field-note" id="current-letter-note" role="status"></p>
+          <div class="job-tool-results" id="current-letter" hidden>
+            <label>Cover letter draft<textarea id="current-letter-draft" rows="8" maxlength="12000"></textarea></label>
+            <label class="letter-review">
+              <input id="current-letter-reviewed" type="checkbox" disabled>
+              <span>I reviewed this letter and confirmed it is accurate for this application.</span>
+            </label>
+            <div class="job-tool-actions">
+              <button type="button" class="button primary small" id="transfer-letter" disabled>Fill Cover Letter in Chromium</button>
+            </div>
+            <p class="feedback" id="current-letter-feedback" role="status" hidden></p>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <div class="workspace">
+      <form id="profile-form" class="stack">
+        <section class="card" aria-labelledby="profile-title">
+          <div class="card-header profile-header">
+            <div>
+              <h2 id="profile-title">Personal information</h2>
+              <p>Contact details for your applications.</p>
+            </div>
+            <button class="button secondary save-button" id="save-profile" type="submit" disabled>Save profile</button>
+          </div>
+          <p id="profile-message" class="feedback" role="status" hidden></p>
+          <div class="fields">
+            <label>First name<input name="first_name" autocomplete="given-name" maxlength="160" required></label>
+            <label>Last name<input name="last_name" autocomplete="family-name" maxlength="160" required></label>
+            <label class="contact-field">Email address<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+            <label class="contact-field">Phone number<input name="phone" type="tel" autocomplete="tel" maxlength="40" required></label>
+            <label class="full">
+              <span>Cover letter <span class="optional">Optional</span></span>
+              <textarea name="cover_letter" rows="3" maxlength="12000" placeholder="Paste a cover letter you’ve reviewed"></textarea>
+            </label>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="preferences-title">
+          <div class="card-header">
+            <div>
+              <h2 id="preferences-title">Job preferences</h2>
+              <p>Choose your search and enter verified professional experience.</p>
+            </div>
+          </div>
+          <div class="fields">
+            <label>Target job role<input name="role" maxlength="160" required></label>
+            <label>Job location<input name="location" maxlength="160" required></label>
+            <label>Experience level
+              <select name="experience_level" required>
+                <option value="">Select experience level</option>
+                <option value="fresher">Fresher</option>
+                <option value="experienced">Experienced</option>
+              </select>
+            </label>
+            <label>Total professional years
+              <input name="total_years" type="number" min="0" step="any" max="999.9999" placeholder="e.g. 2.5">
+            </label>
+          </div>
+          <div class="domain-section">
+            <div class="domain-header">
+              <h3>Domain experience</h3>
+              <button type="button" class="button secondary small" id="add-domain">Add domain</button>
+            </div>
+            <p class="field-note" id="domain-note">Add each skill or domain with its verified years. Enter 0 when accurate.</p>
+            <div id="domain-rows" class="domain-rows" aria-describedby="domain-note"></div>
+          </div>
+        </section>
+      </form>
+
+      <div class="stack monitor-stack">
+        <section class="card" aria-labelledby="linkedin-title">
+          <div class="card-header linkedin-header">
+            <div>
+              <h2 id="linkedin-title">LinkedIn account</h2>
+              <p id="linkedin-name">Sign in directly through Chromium.</p>
+            </div>
+            <span class="status-pill" id="linkedin-status" data-state="disconnected" aria-live="polite">Disconnected</span>
+          </div>
+          <p id="linkedin-instructions" class="linkedin-instructions" hidden>Sign in and complete any security checks in Chromium. Open LinkedIn Home to finish verification.</p>
+          <div class="linkedin-actions">
+            <button type="button" class="button primary small" id="linkedin-connect" disabled>Connect LinkedIn Account</button>
+            <button type="button" class="button secondary small" id="linkedin-switch" disabled>Switch LinkedIn Account</button>
+            <button type="button" class="button secondary small" id="linkedin-disconnect" disabled>Disconnect Account</button>
+          </div>
+          <div id="applicant-confirmation" class="applicant-confirmation" hidden>
+            <label><input id="applicant-checkbox" type="checkbox"> <span>My saved applicant information matches this LinkedIn account.</span></label>
+            <button type="button" class="button secondary small" id="confirm-applicant" disabled>Confirm applicant information</button>
+          </div>
+          <p id="linkedin-message" class="feedback" role="status" hidden></p>
+        </section>
+
+        <section class="card" aria-labelledby="resume-title">
+          <div class="card-header">
+            <div>
+              <h2 id="resume-title">Resume</h2>
+              <p>PDF under 2 MB. Your saved name must appear on the first page.</p>
+            </div>
+          </div>
+          <div class="resume-file">
+            <span class="file-icon" aria-hidden="true">PDF</span>
+            <div class="file-details">
+              <span class="file-label">Current resume</span>
+              <strong id="resume-name">Loading…</strong>
+            </div>
+            <input id="resume-input" type="file" accept=".pdf,application/pdf" hidden>
+            <button type="button" class="button secondary small" id="choose-resume" disabled>Upload PDF</button>
+          </div>
+          <p id="resume-message" class="feedback" role="status" hidden></p>
+        </section>
+
+        <section class="card" id="resume-analysis" aria-labelledby="analysis-title" aria-busy="false">
+          <div class="card-header analysis-header">
+            <div>
+              <h2 id="analysis-title">Resume Analysis</h2>
+              <p>Keyword-based analysis of your uploaded PDF.</p>
+            </div>
+            <span class="status-pill" id="analysis-status" aria-live="polite">Not analyzed</span>
+          </div>
+          <div class="analysis-controls">
+            <div class="file-details">
+              <span class="file-label">Current resume</span>
+              <strong id="analysis-resume-name">Loading…</strong>
+            </div>
+            <button type="button" class="button primary small" id="analyze-resume" disabled>Analyze Resume</button>
+          </div>
+          <p id="analysis-message" class="feedback" role="status" hidden></p>
+          <div class="analysis-results" id="analysis-results" hidden>
+            <div class="analysis-experience">
+              <h3>Estimated experience level</h3>
+              <strong id="analysis-experience"></strong>
+            </div>
+            <div>
+              <h3>Detected technical skills</h3>
+              <ul class="analysis-skills" id="analysis-skills"></ul>
+              <p id="analysis-no-skills" class="field-note" hidden>No matching technical skills found.</p>
+            </div>
+            <div>
+              <h3>Recommended job roles</h3>
+              <ul class="analysis-roles" id="analysis-roles"></ul>
+            </div>
+          </div>
+        </section>
+
+        <section class="card activity-card" aria-labelledby="activity-title">
+          <div class="card-header activity-header">
+            <div>
+              <h2 id="activity-title">Live activity</h2>
+              <p>Terminal output from the agent.</p>
+            </div>
+            <span class="connection" id="connection-status" data-connected="false">Connecting</span>
+          </div>
+          <div class="terminal" aria-label="Agent terminal output" tabindex="0">
+            <p id="log-empty">Activity appears when the agent starts.</p>
+            <div id="log-lines" aria-live="off"></div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <details class="card manual-career-tools">
+      <summary>Manual Career Tools</summary>
+      <div class="stack job-tools">
+      <section class="card" aria-labelledby="job-details-title">
+        <div class="card-header">
+          <div>
+            <h2 id="job-details-title">Job details</h2>
+            <p>Paste the job posting details to use in both tools.</p>
+          </div>
+        </div>
+        <div class="fields" id="job-tool-fields">
+          <label>Company name<input id="tool-company" maxlength="160"></label>
+          <label>Job title<input id="tool-title" maxlength="160"></label>
+          <label class="full">Job description<textarea id="tool-description" rows="4" maxlength="20000" placeholder="Paste the job description"></textarea></label>
+        </div>
+      </section>
+
+      <div class="job-tools-grid">
+        <section class="card" id="cover-tool" aria-labelledby="cover-tool-title" aria-busy="false">
+          <div class="card-header">
+            <div>
+              <h2 id="cover-tool-title">Cover Letter Generator</h2>
+              <p>Template-based draft using your saved profile and detected resume skills.</p>
+            </div>
+          </div>
+          <div class="job-tool-actions">
+            <button type="button" class="button primary small" id="generate-letter" disabled>Generate Cover Letter</button>
+            <button type="button" class="button secondary small" id="regenerate-letter" hidden disabled>Regenerate</button>
+          </div>
+          <p class="feedback" id="cover-tool-message" role="status" hidden></p>
+          <div class="job-tool-results" id="cover-tool-results" hidden>
+            <div>
+              <h3>Detected resume skills</h3>
+              <ul class="analysis-skills" id="letter-skills"></ul>
+              <p class="field-note" id="letter-no-skills" hidden>No technical skills detected in your resume.</p>
+            </div>
+            <label>Generated cover letter
+              <textarea id="generated-letter" rows="8" maxlength="12000"></textarea>
+            </label>
+            <label class="letter-review">
+              <input id="review-letter" type="checkbox">
+              <span>I reviewed the letter and confirmed its claims are accurate.</span>
+            </label>
+            <div class="job-tool-actions">
+              <button type="button" class="button secondary small" id="copy-letter" disabled>Copy Cover Letter</button>
+              <button type="button" class="button primary small" id="use-letter" disabled>Use This Cover Letter</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card" id="compatibility-tool" aria-labelledby="compatibility-title" aria-busy="false">
+          <div class="card-header">
+            <div>
+              <h2 id="compatibility-title">Job Compatibility Checker</h2>
+              <p>The percentage is the number of detected resume skills found in the job description divided by the total detected.</p>
+            </div>
+          </div>
+          <div class="job-tool-summary">
+            <div class="file-details">
+              <span class="file-label">Current resume</span>
+              <strong id="compatibility-resume-name">Loading…</strong>
+            </div>
+            <button type="button" class="button primary small" id="check-compatibility" disabled>Check Compatibility</button>
+          </div>
+          <p class="feedback" id="compatibility-tool-message" role="status" hidden></p>
+          <div class="job-tool-results" id="compatibility-tool-results" hidden>
+            <div class="compatibility-summary">
+              <strong id="compatibility-percentage"></strong>
+              <span class="status-pill" id="compatibility-band"></span>
+              <progress id="compatibility-progress" max="100" value="0" aria-label="Resume skill keyword overlap"></progress>
+            </div>
+            <div>
+              <h3>Matching skills</h3>
+              <ul class="analysis-skills" id="matching-skills"></ul>
+              <p class="field-note" id="no-matching-skills" hidden>No detected skills matched the description.</p>
+            </div>
+            <div>
+              <h3>Resume skills absent from the job description</h3>
+              <ul class="analysis-skills unmatched-skills" id="unmatched-skills"></ul>
+              <p class="field-note" id="no-unmatched-skills" hidden>No unmatched skills.</p>
+            </div>
+          </div>
+        </section>
+      </div>
+      </div>
+    </details>
+  </main>
+
+  <template id="domain-template">
+    <div class="domain-row">
+      <label>Domain<input class="domain-name" placeholder="e.g. Engineering" maxlength="120" required></label>
+      <label>Years<input class="domain-years" type="number" min="0" step="any" max="999.9999" placeholder="0" required></label>
+      <button type="button" class="button secondary remove-domain" aria-label="Remove domain">×</button>
+    </div>
+  </template>
+</body>
+</html>
