@@ -5,7 +5,8 @@ stem
 python-dotenv
 openai
 pypdf2
-flask
+flask>=3.1,<4
+waitress>=3.0.2,<4
 playwright-stealth
 schedule
 google-genai>=1.50,<4

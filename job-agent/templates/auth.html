@@ -12,7 +12,7 @@
   <header class="topbar">
     <div class="shell topbar-inner">
       {{ brand() }}
-      <span class="local-label">Local dashboard</span>
+      <span class="local-label">{{ 'Evaluator demonstration' if config.PUBLIC_DEMO else 'Local dashboard' }}</span>
     </div>
   </header>
   <main class="auth-shell">
@@ -34,8 +34,10 @@
       <p class="auth-switch">
         {% if register %}
           Already have an account? <a href="{{ url_for('login') }}">Sign in</a>
-        {% else %}
+        {% elif not config.PUBLIC_DEMO %}
           New to Job Agent? <a href="{{ url_for('register') }}">Create an account</a>
+        {% else %}
+          Sign in with the evaluator account supplied by the host.
         {% endif %}
       </p>
     </section>

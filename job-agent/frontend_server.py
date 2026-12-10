@@ -16,8 +16,9 @@ from pathlib import Path, PureWindowsPath
 from threading import Condition, RLock, Thread, Timer
 from unicodedata import normalize
 
-from flask import Flask, Response, g, jsonify, render_template, request, session
+from flask import Flask, Response, g, jsonify, render_template, request, send_from_directory, session
 from llm_engine import load_project_environment
+from public_demo import HOST as DEMO_HOST, install_demo_policy
 from ai_routes import ai
 from applicant_context import database, knowledge
 from compatibility import assess
@@ -246,6 +247,8 @@ class AgentRun:
         self._launch("connect", generation)
 
     def _launch(self, mode, generation, profile=None, resume=None):
+        if self.command is None:
+            raise RuntimeError("Browser automation requires private local mode.")
         with self.changed:
             if self.process is not None:
                 raise RuntimeError("The agent is already active.")
@@ -260,6 +263,7 @@ class AgentRun:
                     payload.update(profile=profile, resume_path=str(resume_path))
                 worker_env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
                 worker_env.pop("LINKEDIN_AGENT_SECRET_KEY", None)
+                worker_env.pop("JOB_AGENT_DEMO_SECRET_KEY", None)
                 process = subprocess.Popen(
                     self.command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
@@ -574,23 +578,40 @@ class UserDashboard:
         return True
 
 
-def create_app(data_dir=None, worker_command=None, secret_key=None):
+def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_demo=False):
     load_project_environment()
-    secret = secret_key or os.environ.get("LINKEDIN_AGENT_SECRET_KEY")
+    key_name = "JOB_AGENT_DEMO_SECRET_KEY" if public_demo else "LINKEDIN_AGENT_SECRET_KEY"
+    secret = secret_key or os.environ.get(key_name)
     if not secret or len(secret) < 32:
-        raise RuntimeError("Set LINKEDIN_AGENT_SECRET_KEY to a persistent random secret of at least 32 characters.")
+        raise RuntimeError(f"Set {key_name} to a persistent random secret of at least 32 characters.")
+    if public_demo and (data_dir is not None or worker_command is not None
+                        or secret == os.environ.get("LINKEDIN_AGENT_SECRET_KEY")):
+        raise RuntimeError("The public demo requires its dedicated storage, worker policy and signing key.")
     app = Flask(__name__)
     app.register_blueprint(ai)
     app.config.update(
-        SECRET_KEY=secret, SESSION_COOKIE_NAME="job_agent_session", SESSION_COOKIE_HTTPONLY=True,
+        SECRET_KEY=secret, PUBLIC_DEMO=public_demo, SESSION_COOKIE_SECURE=public_demo,
+        SESSION_COOKIE_NAME="__Host-job_agent_demo" if public_demo else "job_agent_session", SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict", PERMANENT_SESSION_LIFETIME=timedelta(seconds=SESSION_SECONDS),
         SESSION_REFRESH_EACH_REQUEST=False, MAX_CONTENT_LENGTH=MAX_RESUME_BYTES + 65536,
-        TRUSTED_HOSTS=["127.0.0.1", "localhost"],
+        TRUSTED_HOSTS=[DEMO_HOST] if public_demo else ["127.0.0.1", "localhost"],
     )
     local_data = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
-    directory = private_directory(Path(data_dir) if data_dir is not None else local_data / "LinkedInJobAgent" / "accounts")
+    product = "LinkedInJobAgentDemo" if public_demo else "LinkedInJobAgent"
+    directory = private_directory(Path(data_dir) if data_dir is not None else local_data / product / "accounts")
     auth = AuthStore(directory / "dashboard.sqlite3")
-    command = worker_command or [sys.executable, "-B", "-u", str(ROOT / "frontend_runner.py")]
+    if public_demo:
+        command = None
+        install_demo_policy(app)
+    else:
+        command = worker_command or [sys.executable, "-B", "-u", str(ROOT / "frontend_runner.py")]
+
+        @app.before_request
+        def reject_forwarded_local_requests():
+            proxy_headers = ("Tailscale-Funnel-Request", "Forwarded", "X-Forwarded-Proto",
+                             "X-Forwarded-Host", "X-Forwarded-For")
+            if any(header in request.headers for header in proxy_headers):
+                return "Private dashboard requires a direct local connection.", 403
     user_directories = private_directory(directory / "users")
     registry = {}
     registry_lock = RLock()
@@ -659,6 +680,11 @@ def create_app(data_dir=None, worker_command=None, secret_key=None):
     @app.get("/")
     def index():
         return render_template("index.html", current_user=g.user)
+
+    if public_demo:
+        @app.get("/demo/example-resume.pdf")
+        def demo_resume():
+            return send_from_directory(ROOT / "demo", "Example-Candidate.pdf", as_attachment=True)
 
     @app.get("/api/settings")
     def get_settings():

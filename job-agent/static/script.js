@@ -1,6 +1,7 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
+const publicDemo = document.body.dataset.mode === "demo";
 const profileForm = byId("profile-form");
 const saveProfile = byId("save-profile");
 const domainTemplate = byId("domain-template");
@@ -716,6 +717,7 @@ function updateLinkedIn(account) {
 }
 
 function shouldPollAccount() {
+  if (publicDemo) return false;
   return ready && (!connected || linkedAccount.status === "connecting" || linkedAccount.worker_busy || accountBusy);
 }
 
@@ -808,33 +810,35 @@ function appendLogs(entries) {
   if (follow) terminal.scrollTop = terminal.scrollHeight;
 }
 
-const events = new EventSource("/api/events");
-events.onopen = () => {
-  connected = true;
-  connection.textContent = "Live";
-  connection.dataset.connected = "true";
-  renderControls();
-};
-events.onerror = () => {
-  connected = false;
-  connection.textContent = "Reconnecting";
-  connection.dataset.connected = "false";
-  renderControls();
-};
-events.onmessage = ({ data }) => {
-  const snapshot = JSON.parse(data);
-  if (snapshot.run_id !== runId) {
-    runId = snapshot.run_id;
-    lastLogId = 0;
-    logLines.replaceChildren();
-  }
-  runStatus = snapshot.status;
-  if (snapshot.ai_activity) byId("screen-status").textContent = snapshot.ai_activity;
-  renderCurrentJob(snapshot.current_job);
-  document.dispatchEvent(new CustomEvent("screening-context", {detail: snapshot.current_job}));
-  for (const [key, value] of Object.entries(snapshot.stats)) byId("stat-" + key).textContent = value;
-  appendLogs(snapshot.logs);
-  updateLinkedIn(snapshot.account);
-};
-
+function connectAgentEvents() {
+  const events = new EventSource("/api/events");
+  events.onopen = () => {
+    connected = true;
+    connection.textContent = "Live";
+    connection.dataset.connected = "true";
+    renderControls();
+  };
+  events.onerror = () => {
+    connected = false;
+    connection.textContent = "Reconnecting";
+    connection.dataset.connected = "false";
+    renderControls();
+  };
+  events.onmessage = ({ data }) => {
+    const snapshot = JSON.parse(data);
+    if (snapshot.run_id !== runId) {
+      runId = snapshot.run_id;
+      lastLogId = 0;
+      logLines.replaceChildren();
+    }
+    runStatus = snapshot.status;
+    if (snapshot.ai_activity) byId("screen-status").textContent = snapshot.ai_activity;
+    renderCurrentJob(snapshot.current_job);
+    document.dispatchEvent(new CustomEvent("screening-context", {detail: snapshot.current_job}));
+    for (const [key, value] of Object.entries(snapshot.stats)) byId("stat-" + key).textContent = value;
+    appendLogs(snapshot.logs);
+    updateLinkedIn(snapshot.account);
+  };
+}
+if (!publicDemo) connectAgentEvents();
 loadSettings();
