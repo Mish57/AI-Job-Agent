@@ -1,4 +1,4 @@
-"""Request policy for the dedicated HTTPS evaluator process."""
+"""Request policy for the public HTTPS dashboard."""
 import math
 from collections import deque
 from threading import Lock
@@ -9,7 +9,7 @@ from flask import abort, request
 HOST = "ai-job-agent-vm.tail89938f.ts.net"
 ORIGIN = "https://" + HOST
 DEMO_ENDPOINTS = frozenset({
-    "static", "login", "logout", "index", "demo_resume", "get_settings", "put_profile", "post_resume",
+    "static", "login", "register", "logout", "index", "get_settings", "put_profile", "post_resume",
     "analyze_resume", "generate_cover_letter", "check_job_compatibility",
     "assistant.knowledge", "assistant.reuse_settings", "assistant.status",
     "assistant.test_connection", "assistant.screen", "assistant.approve",

@@ -422,7 +422,7 @@
     review.querySelector("button").hidden = false;
   };
   review.querySelector("button").onclick = () => {
-    review.querySelector("div").append(node("p","Local review confirmed."));
+    review.querySelector("div").append(node("p","Review confirmed."));
     review.querySelector("button").hidden = true;
     byId("demo-start").hidden = false;
   };

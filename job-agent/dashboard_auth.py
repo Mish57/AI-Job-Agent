@@ -103,7 +103,8 @@ class AuthStore:
 
 
 def install_auth(app, auth, stop_on_logout):
-    login_window = LoginWindow() if app.config["PUBLIC_DEMO"] else None
+    # A busy signup endpoint must not consume existing users' sign-in allowance.
+    auth_windows = {endpoint: LoginWindow() for endpoint in ("login", "register")} if app.config["PUBLIC_DEMO"] else {}
 
     @app.context_processor
     def auth_context():
@@ -140,11 +141,13 @@ def install_auth(app, auth, stop_on_logout):
             return render_template("auth.html", register=register)
         full_name = " ".join(request.form.get("full_name", "").split())[:101]
         email = request.form.get("email", "").strip().casefold()
-        if login_window is not None:
-            retry = login_window.retry_after(request.remote_addr, email[:254])
+        window = auth_windows.get(request.endpoint)
+        if window is not None:
+            retry = window.retry_after(request.remote_addr, email[:254])
             if retry:
-                message = "Too many sign-in attempts. Try again in five minutes."
-                return render_template("auth.html", register=False, error=message), 429, {"Retry-After": str(retry)}
+                action = "registration" if register else "sign-in"
+                message = f"Too many {action} attempts. Try again in five minutes."
+                return render_template("auth.html", register=register, error=message), 429, {"Retry-After": str(retry)}
         password = request.form.get("password", "")
         try:
             if register:

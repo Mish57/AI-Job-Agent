@@ -1,7 +1,7 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const publicDemo = document.body.dataset.mode === "demo";
+const publicDashboard = document.body.dataset.mode === "public";
 const profileForm = byId("profile-form");
 const saveProfile = byId("save-profile");
 const domainTemplate = byId("domain-template");
@@ -149,7 +149,7 @@ async function request(path, method = "GET", body, signal) {
   if (response.status === 401) window.location.assign("/login");
   const payload = await response.json().catch(() => null);
   if (!response.ok || payload === null) {
-    throw new Error(payload?.error || "The local dashboard could not complete the request.");
+    throw new Error(payload?.error || "The dashboard could not complete the request.");
   }
   return payload;
 }
@@ -717,7 +717,7 @@ function updateLinkedIn(account) {
 }
 
 function shouldPollAccount() {
-  if (publicDemo) return false;
+  if (publicDashboard) return false;
   return ready && (!connected || linkedAccount.status === "connecting" || linkedAccount.worker_busy || accountBusy);
 }
 
@@ -840,5 +840,5 @@ function connectAgentEvents() {
     updateLinkedIn(snapshot.account);
   };
 }
-if (!publicDemo) connectAgentEvents();
+if (!publicDashboard) connectAgentEvents();
 loadSettings();

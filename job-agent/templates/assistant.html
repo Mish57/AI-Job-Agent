@@ -2,7 +2,7 @@
 <section id="assistant-home" class="assistant-intro" aria-labelledby="assistant-title">
   <div><h1 id="assistant-title">AI Screening Assistant</h1>
   <p>Prepare application answers from your verified facts and saved responses.</p></div>
-  <a class="button outline" href="#local-demo">{{ icon('flask-conical') }} Try local form</a>
+  <a class="button outline" href="#local-demo">{{ icon('flask-conical') }} Practice form</a>
 </section>
 <dl class="workspace-summary" aria-label="Assistant workspace summary">
   {% for symbol, label, id, tone in [('book-open','Confirmed fact categories','fact-count','violet'),('bookmark','Saved answers','memory-count','blue'),('workflow','AI provider','provider-overview','mint')] %}
@@ -67,9 +67,9 @@
   </section>
 </div>
 <details class="card manual-career-tools" id="local-demo">
-  <summary>{{ icon("flask-conical") }} Try a local application form</summary>
-  <p>Try answer reuse with your saved profile. This two-step demonstration stays on the dashboard.</p>
-  <button id="demo-start" type="button" class="button secondary">Start local form</button>
+  <summary>{{ icon("flask-conical") }} Practice application questions</summary>
+  <p>Answer two screening questions using your saved profile, then review the answers and their sources.</p>
+  <button id="demo-start" type="button" class="button secondary">Start practice form</button>
   <p class="step-indicator" id="demo-step" hidden></p>
   <form id="demo-form" class="stack" hidden>
     <fieldset hidden><legend>Location</legend>
@@ -82,7 +82,7 @@
     <div id="demo-question"></div>
     <button type="submit" class="button primary">Continue</button>
   </form>
-  <section id="demo-review" class="stack" hidden><h3>Review local application</h3><div></div>
-    <button type="button" class="button secondary">Confirm local review</button>
+  <section id="demo-review" class="stack" hidden><h3>Review practice answers</h3><div></div>
+    <button type="button" class="button secondary">Confirm review</button>
   </section>
 </details>

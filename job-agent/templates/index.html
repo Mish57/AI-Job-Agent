@@ -11,19 +11,19 @@
   <script defer src="{{ url_for('static', filename='script.js') }}"></script>
   <script defer src="{{ url_for('static', filename='assistant.js') }}"></script>
 </head>
-<body class="dashboard" data-mode="{{ 'demo' if config.PUBLIC_DEMO else 'local' }}">
+<body class="dashboard" data-mode="{{ 'public' if config.PUBLIC_DEMO else 'local' }}">
   <a class="skip-link" href="#dashboard-main">Skip to content</a>
   <aside class="sidebar" id="workspace-navigation">
     <a class="brand-link" href="#assistant-home" aria-label="Job Agent home">{{ brand() }}</a>
     <button id="close-nav" class="button ghost small" type="button">Close menu</button>
     <nav aria-label="Workspace navigation">
       {% for group, links in [('Workspace',[('assistant-home','sparkles','Screening assistant'),('agent-overview','panels-top-left','Agent dashboard'),('profile-form','user-round','Applicant profile'),('resume-analysis','file-text','Resume analysis'),('career-tools','briefcase-business','Career tools')]),
-                               ('Assistant tools',[('knowledge','book-open','Knowledge base'),('answer-memory','bookmark','Answer memory'),('ai-settings','settings-2','AI settings'),('local-demo','flask-conical','Local form')])] %}
+                               ('Assistant tools',[('knowledge','book-open','Knowledge base'),('answer-memory','bookmark','Answer memory'),('ai-settings','settings-2','AI settings'),('local-demo','flask-conical','Practice form')])] %}
       <p class="nav-label">{{ group }}</p>
       {% for id, symbol, label in links if not (config.PUBLIC_DEMO and id == 'agent-overview') %}<a href="#{{ id }}" {% if id == 'assistant-home' %}aria-current="location"{% endif %}>{{ icon(symbol) }}<span>{{ label }}</span></a>{% endfor %}
       {% endfor %}
     </nav>
-    <div class="rail-foot">{{ icon('monitor') }} {{ 'Evaluator demonstration' if config.PUBLIC_DEMO else 'Local workspace' }}</div>
+    <div class="rail-foot">{{ icon('monitor') }} {{ 'Applicant workspace' if config.PUBLIC_DEMO else 'Local workspace' }}</div>
   </aside>
   <div class="mobile-scrim" hidden></div>
   <div class="dashboard-body">
@@ -229,7 +229,6 @@
             <div>
               <h2 id="resume-title">Resume</h2>
               <p>PDF under 2 MB. Your saved name must appear on the first page.</p>
-              {% if config.PUBLIC_DEMO %}<p>Save your profile as Example Candidate to try the <a href="{{ url_for('demo_resume') }}">sample résumé</a>.</p>{% endif %}
             </div>
           </div>
           <div class="resume-file">

@@ -1,4 +1,4 @@
-"""Public-mode policy and HTTPS proxy tests with isolated evaluator data."""
+"""Public registration, account isolation and HTTPS proxy tests."""
 import io
 import os
 import re
@@ -14,7 +14,7 @@ from playwright.sync_api import expect, sync_playwright
 from waitress import create_server
 
 from frontend_server import DEFAULT_PROFILE, create_app
-from production_server import WAITRESS_OPTIONS, create_evaluator
+from production_server import WAITRESS_OPTIONS, create_account
 from public_demo import HOST, ORIGIN, LoginWindow
 
 
@@ -34,10 +34,10 @@ class PublicDeploymentTests(unittest.TestCase):
         self.app = create_app(public_demo=True)
         self.client = self.app.test_client()
         self.auth = self.app.extensions["dashboard_auth"]
-        self.email = "evaluator@example.invalid"
+        self.email = "applicant@example.invalid"
         self.password = "An isolated test password"
         with patch("sys.stdin.isatty",return_value=True), patch("getpass.getpass",return_value=self.password):
-            create_evaluator(self.app,self.email,"Evaluator")
+            create_account(self.app,self.email,"Applicant")
 
     def login(self):
         form = self.client.get("/login",base_url=ORIGIN)
@@ -45,7 +45,8 @@ class PublicDeploymentTests(unittest.TestCase):
         result = self.client.post("/login",base_url=ORIGIN,data=dict(email=self.email,password=self.password,csrf_token=token))
         self.assertEqual(result.status_code,303)
         dashboard = self.client.get("/",base_url=ORIGIN)
-        self.assertIn('data-mode="demo"',dashboard.text)
+        self.assertIn('data-mode="public"',dashboard.text)
+        self.assertNotRegex(dashboard.text.lower(), r"evaluator|demonstration|save your profile as example")
         return {"Origin":ORIGIN, "X-Dashboard-Request":"1",
                 "X-CSRF-Token":re.search(r'name="csrf-token" content="([^"]+)"',dashboard.text)[1]}
 
@@ -53,14 +54,18 @@ class PublicDeploymentTests(unittest.TestCase):
         for origin in ("http://"+HOST,"https://localhost","https://other.example.invalid",ORIGIN+":444"):
             self.assertEqual(self.client.get("/login",base_url=origin).status_code,400)
         page = self.client.get("/login",base_url=ORIGIN)
-        self.assertNotIn('href="/register"',page.text)
+        self.assertIn('href="/register"',page.text)
+        self.assertNotIn("evaluator",page.text.lower())
         for flag in ("__Host-job_agent_demo=", "Secure","HttpOnly","Path=/","SameSite=Strict"):
             self.assertIn(flag,page.headers["Set-Cookie"])
         self.assertNotIn("Domain=",page.headers["Set-Cookie"])
-        for method in ("get","post"):
-            self.assertEqual(getattr(self.client,method)("/register",base_url=ORIGIN).status_code,404)
+        signup = self.client.get("/register", base_url=ORIGIN)
+        self.assertEqual(signup.status_code, 200)
+        self.assertIn('href="/login"', signup.text)
+        self.assertNotIn("evaluator", signup.text.lower())
+        self.assertEqual(self.client.post("/register",base_url=ORIGIN).status_code,403)
         self.assertEqual(self.client.get("/api/answer-memory",base_url=ORIGIN).status_code,401)
-        self.assertEqual(self.client.get("/demo/example-resume.pdf",base_url=ORIGIN).status_code,302)
+        self.assertEqual(self.client.get("/demo/example-resume.pdf",base_url=ORIGIN).status_code,404)
         h = self.login()
         for invalid in ({**h,"Origin":"https://other.example.invalid"}, {**h,"X-CSRF-Token":""}, {**h,"X-Dashboard-Request":""}):
             self.assertEqual(self.client.put("/api/profile",base_url=ORIGIN,headers=invalid,json={}).status_code,403)
@@ -107,7 +112,7 @@ class PublicDeploymentTests(unittest.TestCase):
         with patch("public_demo.monotonic",return_value=302):
             self.assertEqual(limiter.retry_after("same","different"),0)
 
-    def test_evaluator_tools(self):
+    def test_applicant_tools(self):
         h = self.login()
         def post(url,body):
             result = self.client.post(url,base_url=ORIGIN,headers=h,json=body)
@@ -117,9 +122,6 @@ class PublicDeploymentTests(unittest.TestCase):
                        experience_level="fresher")
         self.assertEqual(self.client.put("/api/profile",base_url=ORIGIN,headers=h,json=profile).status_code,200)
         pdf = Path(__file__).with_name("demo") / "Example-Candidate.pdf"
-        with self.client.get("/demo/example-resume.pdf",base_url=ORIGIN) as sample:
-            self.assertEqual(sample.status_code,200)
-            self.assertEqual(sample.data,pdf.read_bytes())
         result = self.client.post("/api/resume",base_url=ORIGIN,headers=h,data={"resume":(io.BytesIO(pdf.read_bytes()),pdf.name)})
         self.assertEqual(result.status_code,200,result.text)
         analysis = post("/api/resume/analysis?structured=1",{})
@@ -139,6 +141,43 @@ class PublicDeploymentTests(unittest.TestCase):
         restarted.set_cookie(cookie.key, cookie.value, domain=HOST, secure=True)
         memory = restarted.get("/api/answer-memory", base_url=ORIGIN)
         self.assertEqual(memory.json["answers"][0]["answer"], "Example City")
+        new_account = self.app.test_client()
+        form = new_account.get("/register", base_url=ORIGIN)
+        token = re.search(r'name="csrf_token" value="([^"]+)"', form.text)[1]
+        credentials = dict(full_name="Second Applicant", email="second@example.invalid",
+                           password=self.password, csrf_token=token)
+        signup = new_account.post("/register", base_url=ORIGIN, data=credentials)
+        self.assertEqual(signup.status_code, 303)
+        self.assertIn("Second Applicant", new_account.get("/", base_url=ORIGIN).text)
+        settings = new_account.get("/api/settings", base_url=ORIGIN).json
+        self.assertEqual(settings["profile"]["first_name"], "")
+        self.assertIsNone(settings["resume"])
+        self.assertFalse(new_account.get("/api/knowledge-base", base_url=ORIGIN).json["facts"])
+        self.assertEqual(new_account.get("/api/answer-memory", base_url=ORIGIN).json["answers"], [])
+        self.assertEqual(new_account.post("/api/start", base_url=ORIGIN).status_code, 404)
+
+    def test_registration_validation_limits_and_login_availability(self):
+        form = self.client.get("/register", base_url=ORIGIN)
+        token = re.search(r'name="csrf_token" value="([^"]+)"', form.text)[1]
+        data = dict(full_name="Applicant", email="new@example.invalid", password="short", csrf_token=token)
+        foreign = self.client.post("/register", base_url=ORIGIN, headers={"Origin": "https://other.invalid"}, data=data)
+        self.assertEqual(foreign.status_code, 403)
+        for _ in range(5):
+            failure = self.client.post("/register", base_url=ORIGIN, data=data)
+            self.assertEqual(failure.status_code, 400)
+            self.assertIn("12 to 256 characters", failure.text)
+        with patch.object(self.auth, "register", side_effect=AssertionError("registration after limit")):
+            limited = self.client.post("/register", base_url=ORIGIN, data=data)
+        self.assertEqual(limited.status_code, 429)
+        self.assertIn("registration attempts", limited.text)
+        self.assertGreater(int(limited.headers["Retry-After"]), 0)
+        self.assertIsNone(self.auth.authenticate(data["email"], data["password"]))
+        # The same account identifier can still sign in while its signup bucket is full.
+        duplicate = {**data, "email": self.email, "password": self.password}
+        for _ in range(5):
+            self.assertEqual(self.client.post("/register", base_url=ORIGIN, data=duplicate).status_code, 400)
+        self.assertEqual(self.client.post("/register", base_url=ORIGIN, data=duplicate).status_code, 429)
+        self.login()
 
     def test_real_waitress_loopback_proxy(self):
         server = create_server(self.app,**{**WAITRESS_OPTIONS,"port":0})

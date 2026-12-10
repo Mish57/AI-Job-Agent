@@ -16,7 +16,7 @@ from pathlib import Path, PureWindowsPath
 from threading import Condition, RLock, Thread, Timer
 from unicodedata import normalize
 
-from flask import Flask, Response, g, jsonify, render_template, request, send_from_directory, session
+from flask import Flask, Response, g, jsonify, render_template, request, session
 from llm_engine import load_project_environment
 from public_demo import HOST as DEMO_HOST, install_demo_policy
 from ai_routes import ai
@@ -586,7 +586,7 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
         raise RuntimeError(f"Set {key_name} to a persistent random secret of at least 32 characters.")
     if public_demo and (data_dir is not None or worker_command is not None
                         or secret == os.environ.get("LINKEDIN_AGENT_SECRET_KEY")):
-        raise RuntimeError("The public demo requires its dedicated storage, worker policy and signing key.")
+        raise RuntimeError("The public dashboard requires its dedicated storage, worker policy and signing key.")
     app = Flask(__name__)
     app.register_blueprint(ai)
     app.config.update(
@@ -634,7 +634,7 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
     @app.before_request
     def check_local_request():
         if request.path.startswith("/api/") and request.method in {"POST", "PUT", "DELETE"} and request.headers.get("X-Dashboard-Request") != "1":
-            return jsonify(error="Open the local dashboard to make changes."), 403
+            return jsonify(error="Open the dashboard to make changes."), 403
         if request.endpoint in {"static", "login", "register"} or not getattr(g, "user", None):
             return
         g.dashboard = user_dashboard(g.user["id"])
@@ -680,11 +680,6 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
     @app.get("/")
     def index():
         return render_template("index.html", current_user=g.user)
-
-    if public_demo:
-        @app.get("/demo/example-resume.pdf")
-        def demo_resume():
-            return send_from_directory(ROOT / "demo", "Example-Candidate.pdf", as_attachment=True)
 
     @app.get("/api/settings")
     def get_settings():
