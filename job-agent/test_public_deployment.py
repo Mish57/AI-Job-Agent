@@ -10,8 +10,10 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import requests
+from flask import request
 from playwright.sync_api import expect, sync_playwright
 from waitress import create_server
+from werkzeug.serving import make_server
 
 from frontend_server import DEFAULT_PROFILE, create_app
 from production_server import WAITRESS_OPTIONS, create_account
@@ -54,6 +56,7 @@ class PublicDeploymentTests(unittest.TestCase):
         for origin in ("http://"+HOST,"https://localhost","https://other.example.invalid",ORIGIN+":444"):
             self.assertEqual(self.client.get("/login",base_url=origin).status_code,400)
         page = self.client.get("/login",base_url=ORIGIN)
+        self.assertEqual(page.headers["Referrer-Policy"], "same-origin")
         self.assertIn('href="/register"',page.text)
         self.assertNotIn("evaluator",page.text.lower())
         for flag in ("__Host-job_agent_demo=", "Secure","HttpOnly","Path=/","SameSite=Strict"):
@@ -78,7 +81,9 @@ class PublicDeploymentTests(unittest.TestCase):
         self.assertIsNotNone(private_auth.register("Private user","private@example.invalid",self.password))
         self.assertIsNone(self.auth.authenticate("private@example.invalid",self.password))
         self.assertEqual(private.test_client().get("/login",headers={"Tailscale-Funnel-Request":"?1"}).status_code,403)
-        self.assertEqual(private.test_client().get("/register").status_code,200)
+        local_form = private.test_client().get("/register")
+        self.assertEqual(local_form.status_code, 200)
+        self.assertEqual(local_form.headers["Referrer-Policy"], "no-referrer")
         h = self.login()
         for url in ("/api/start","/api/stop","/api/linkedin/connect","/api/linkedin/switch","/api/linkedin/disconnect",
                     "/api/linkedin/confirm","/api/current-job/cover-letter"):
@@ -160,8 +165,9 @@ class PublicDeploymentTests(unittest.TestCase):
         form = self.client.get("/register", base_url=ORIGIN)
         token = re.search(r'name="csrf_token" value="([^"]+)"', form.text)[1]
         data = dict(full_name="Applicant", email="new@example.invalid", password="short", csrf_token=token)
-        foreign = self.client.post("/register", base_url=ORIGIN, headers={"Origin": "https://other.invalid"}, data=data)
-        self.assertEqual(foreign.status_code, 403)
+        for origin in ("https://other.invalid", "null"):
+            rejected = self.client.post("/register", base_url=ORIGIN, headers={"Origin": origin}, data=data)
+            self.assertEqual(rejected.status_code, 403)
         for _ in range(5):
             failure = self.client.post("/register", base_url=ORIGIN, data=data)
             self.assertEqual(failure.status_code, 400)
@@ -197,6 +203,47 @@ class PublicDeploymentTests(unittest.TestCase):
             server.task_dispatcher.shutdown()
             server.close()
             runner.join(timeout=3)
+
+    def test_chromium_native_auth_forms(self):
+        posts = []
+
+        @self.app.after_request
+        def observe_form_post(response):
+            if request.method == "POST" and request.endpoint in {"register", "login", "logout"}:
+                posts.append((request.path, request.headers.get("Origin"), response.status_code))
+            return response
+
+        # Preserve the public HTTPS origin in Chromium; resolve it only to the test server.
+        server = make_server("127.0.0.1", 0, self.app, threaded=True, ssl_context="adhoc")
+        self.addCleanup(server.server_close)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        resolver = f"MAP {HOST} 127.0.0.1:{server.server_port}, MAP * ~NOTFOUND"
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(args=["--no-proxy-server", f"--host-resolver-rules={resolver}"])
+            try:
+                page = browser.new_page(ignore_https_errors=True)
+                page.goto(ORIGIN + "/register")
+                email = "native-form@example.invalid"
+                page.get_by_label("Full name").fill("Browser Applicant")
+                page.get_by_label("Email address").fill(email)
+                page.get_by_label("Password", exact=True).fill(self.password)
+                page.get_by_role("button", name="Create account").click()
+                self.assertEqual(posts, [("/register", ORIGIN, 303)])
+                expect(page).to_have_url(ORIGIN + "/")
+
+                page.get_by_role("button", name="Sign out").click()
+                self.assertEqual(posts[-1], ("/logout", ORIGIN, 303))
+                expect(page).to_have_url(ORIGIN + "/login")
+
+                page.get_by_label("Email address").fill(email)
+                page.get_by_label("Password", exact=True).fill(self.password)
+                page.get_by_role("button", name="Sign in").click()
+                self.assertEqual(posts[-1], ("/login", ORIGIN, 303))
+                expect(page).to_have_url(ORIGIN + "/")
+                expect(page.get_by_role("button", name="Sign out")).to_be_visible()
+            finally:
+                browser.close()
 
     def test_public_dashboard_synthetic_form(self):
         headers = self.login()
