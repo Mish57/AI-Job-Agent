@@ -2,6 +2,7 @@
 
 const byId = (id) => document.getElementById(id);
 const publicDashboard = document.body.dataset.mode === "public";
+const desktopStatus = byId("desktop-status");
 const profileForm = byId("profile-form");
 const saveProfile = byId("save-profile");
 const domainTemplate = byId("domain-template");
@@ -699,6 +700,9 @@ startAgent.addEventListener("click", () => {
 stopAgent.addEventListener("click", () => controlAgent("stop"));
 
 function updateLinkedIn(account) {
+  if (desktopStatus && typeof account.desktop_online === "boolean") {
+    desktopStatus.textContent = account.desktop_online ? "Desktop worker online." : "Desktop worker offline. Start it in Azure Remote Desktop.";
+  }
   if (account.stream_id === linkedAccount.stream_id && account.revision < linkedAccount.revision) {
     renderControls();
     return false;
@@ -718,7 +722,7 @@ function updateLinkedIn(account) {
 
 function shouldPollAccount() {
   if (publicDashboard) return false;
-  return ready && (!connected || linkedAccount.status === "connecting" || linkedAccount.worker_busy || accountBusy);
+  return ready && (desktopStatus || !connected || linkedAccount.status === "connecting" || linkedAccount.worker_busy || accountBusy);
 }
 
 function scheduleAccountPoll() {

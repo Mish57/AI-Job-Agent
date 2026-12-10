@@ -11,7 +11,7 @@
   <script defer src="{{ url_for('static', filename='script.js') }}"></script>
   <script defer src="{{ url_for('static', filename='assistant.js') }}"></script>
 </head>
-<body class="dashboard" data-mode="{{ 'public' if config.PUBLIC_DEMO else 'local' }}">
+<body class="dashboard" data-mode="{{ ('owner' if browser_access else 'public') if config.PUBLIC_DEMO else 'local' }}">
   <a class="skip-link" href="#dashboard-main">Skip to content</a>
   <aside class="sidebar" id="workspace-navigation">
     <a class="brand-link" href="#assistant-home" aria-label="Job Agent home">{{ brand() }}</a>
@@ -20,10 +20,10 @@
       {% for group, links in [('Workspace',[('assistant-home','sparkles','Screening assistant'),('agent-overview','panels-top-left','Agent dashboard'),('profile-form','user-round','Applicant profile'),('resume-analysis','file-text','Resume analysis'),('career-tools','briefcase-business','Career tools')]),
                                ('Assistant tools',[('knowledge','book-open','Knowledge base'),('answer-memory','bookmark','Answer memory'),('ai-settings','settings-2','AI settings'),('local-demo','flask-conical','Practice form')])] %}
       <p class="nav-label">{{ group }}</p>
-      {% for id, symbol, label in links if not (config.PUBLIC_DEMO and id == 'agent-overview') %}<a href="#{{ id }}" {% if id == 'assistant-home' %}aria-current="location"{% endif %}>{{ icon(symbol) }}<span>{{ label }}</span></a>{% endfor %}
+      {% for id, symbol, label in links if browser_access or id != 'agent-overview' %}<a href="#{{ id }}" {% if id == 'assistant-home' %}aria-current="location"{% endif %}>{{ icon(symbol) }}<span>{{ label }}</span></a>{% endfor %}
       {% endfor %}
     </nav>
-    <div class="rail-foot">{{ icon('monitor') }} {{ 'Applicant workspace' if config.PUBLIC_DEMO else 'Local workspace' }}</div>
+    <div class="rail-foot">{{ icon('monitor') }} {{ ('Owner workspace' if browser_access else 'Applicant workspace') if config.PUBLIC_DEMO else 'Local workspace' }}</div>
   </aside>
   <div class="mobile-scrim" hidden></div>
   <div class="dashboard-body">
@@ -43,11 +43,11 @@
   </header>
   <main class="shell" id="dashboard-main" tabindex="-1">
     {% include 'assistant.html' %}
-    <section class="overview chapter" id="agent-overview" aria-labelledby="page-title" {% if config.PUBLIC_DEMO %}hidden{% endif %}>
+    <section class="overview chapter" id="agent-overview" aria-labelledby="page-title" {% if not browser_access %}hidden{% endif %}>
       <div class="overview-main">
         <div>
           <h2 class="page-heading" id="page-title">Application dashboard</h2>
-          <p>Set up and monitor your LinkedIn application agent.</p>
+          <p>{% if config.PUBLIC_DEMO and browser_access %}Sign in to LinkedIn and approve applications in Chromium on your Azure Remote Desktop. Start the private browser worker there before connecting.{% else %}Set up and monitor your LinkedIn application agent.{% endif %}</p>
         </div>
         <div class="agent-controls" aria-label="Agent controls">
           <span class="status-pill" id="agent-status" data-state="loading" aria-live="polite">Connecting</span>
@@ -66,7 +66,7 @@
       <p id="agent-requirements" class="field-note" hidden></p>
     </section>
 
-    <section class="stats-section" aria-labelledby="stats-title" {% if config.PUBLIC_DEMO %}hidden{% endif %}>
+    <section class="stats-section" aria-labelledby="stats-title" {% if not browser_access %}hidden{% endif %}>
       <div class="section-title">
         <h2 id="stats-title">Application statistics</h2>
         <p>Latest run</p>
@@ -91,7 +91,7 @@
       </dl>
     </section>
 
-    <section class="card current-job" aria-labelledby="current-job-heading" {% if config.PUBLIC_DEMO %}hidden{% endif %}>
+    <section class="card current-job" aria-labelledby="current-job-heading" {% if not browser_access %}hidden{% endif %}>
       <div class="card-header current-job-header">
         <div>
           <h2 id="current-job-heading">Current Job Analysis</h2>
@@ -203,7 +203,7 @@
       </form>
 
       <div class="stack monitor-stack">
-        <section class="card" aria-labelledby="linkedin-title" {% if config.PUBLIC_DEMO %}hidden{% endif %}>
+        <section class="card" aria-labelledby="linkedin-title" {% if not browser_access %}hidden{% endif %}>
           <div class="card-header linkedin-header">
             <div>
               <h2 id="linkedin-title">LinkedIn account</h2>
@@ -212,6 +212,7 @@
             <span class="status-pill" id="linkedin-status" data-state="disconnected" aria-live="polite">Disconnected</span>
           </div>
           <p id="linkedin-instructions" class="linkedin-instructions" hidden>Sign in and complete any security checks in Chromium. Open LinkedIn Home to finish verification.</p>
+          {% if config.PUBLIC_DEMO and browser_access %}<p class="field-note" id="desktop-status" role="status">Checking the desktop worker…</p>{% endif %}
           <div class="linkedin-actions">
             <button type="button" class="button primary small" id="linkedin-connect" disabled>Connect LinkedIn Account</button>
             <button type="button" class="button secondary small" id="linkedin-switch" disabled>Switch LinkedIn Account</button>
@@ -276,7 +277,7 @@
           </div>
         </section>
 
-        <section class="card activity-card" aria-labelledby="activity-title" {% if config.PUBLIC_DEMO %}hidden{% endif %}>
+        <section class="card activity-card" aria-labelledby="activity-title" {% if not browser_access %}hidden{% endif %}>
           <div class="card-header activity-header">
             <div>
               <h2 id="activity-title">Live activity</h2>

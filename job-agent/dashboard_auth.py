@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS web_sessions (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS browser_owner (
+    slot INTEGER PRIMARY KEY CHECK(slot = 1),
+    user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE
+);
 """
 
 
@@ -85,13 +89,29 @@ class AuthStore:
     def user(self, token):
         if not isinstance(token, str) or not 1 <= len(token) <= 128:
             return None
+        return self.session_user(self._digest(token))
+
+    def session_user(self, digest):
         with self.connect() as db:
             return db.execute(
-                """SELECT u.id, u.full_name, u.email FROM users u
+                """SELECT u.id, u.full_name, u.email,
+                   CASE WHEN o.user_id IS NULL THEN 'applicant' ELSE 'owner' END AS role FROM users u
                    JOIN web_sessions s ON s.user_id = u.id
+                   LEFT JOIN browser_owner o ON o.user_id = u.id
                    WHERE s.token_hash = ? AND s.expires_at > ?""",
-                (self._digest(token), int(time.time())),
+                (digest, int(time.time())),
             ).fetchone()
+
+    def set_owner(self, user_id, grant):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if grant:
+                if db.execute("SELECT 1 FROM browser_owner WHERE user_id != ?", (user_id,)).fetchone():
+                    raise ValueError("Revoke the existing owner before assigning a different account.")
+                db.execute("INSERT OR IGNORE INTO browser_owner VALUES (1, ?)", (user_id,))
+            else:
+                db.execute("DELETE FROM browser_owner WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM web_sessions WHERE user_id = ?", (user_id,))
 
     def revoke(self, token):
         with self.connect() as db:

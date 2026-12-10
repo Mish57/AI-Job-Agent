@@ -6,13 +6,14 @@ import uuid
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from threading import Event, Thread
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError
 
 from applier import JobApplier
 from applicant_context import database, knowledge
 from compatibility import assess
-from browser_accounts import DashboardApplier as AccountApplier, connect_account, verify_account
+from browser_accounts import PRIVATE_HOSTS, DashboardApplier as AccountApplier, connect_account, verify_account
 from job_context import (
     MISSING_METADATA, REVIEWED_LETTER_FILE, DashboardResumeAnalyzer, authorized_job,
     job_skill_match, reviewed_letter_draft, selected_job_id,
@@ -81,6 +82,11 @@ class DashboardApplier(AccountApplier):
     def _wait_for_apply_dialog(self, jobs_page, popups):
         modal = super()._wait_for_apply_dialog(jobs_page, popups)
         if modal is not None:
+            if self.standard_browser:
+                origin = urlsplit(modal.page.url)
+                if origin.scheme != "https" or origin.netloc not in PRIVATE_HOSTS:
+                    print("External application requires manual handling in Remote Desktop.")
+                    return None
             try:
                 self._publish_job_context(jobs_page, modal)
             except Exception:
@@ -253,9 +259,10 @@ class DashboardApplier(AccountApplier):
                     pass
 
 
-def run_agent(profile, resume_path, stop, publish, browser_profile, identity):
+def run_agent(profile, resume_path, stop, publish, browser_profile, identity, *, standard_browser=False):
     user_data = applicant_data(profile)
     applier = DashboardApplier(session_dir=browser_profile, stop=stop)
+    applier.standard_browser = standard_browser
     try:
         applier._validate_resume(resume_path, user_data)
         if stop.is_set():
@@ -305,8 +312,9 @@ def run_agent(profile, resume_path, stop, publish, browser_profile, identity):
         applier.stop_session()
 
 
-def run_connection(browser_profile, generation, stop, publish):
+def run_connection(browser_profile, generation, stop, publish, *, standard_browser=False):
     applier = JobApplier(use_tor=False, session_dir=browser_profile)
+    applier.standard_browser = standard_browser
     try:
         account = connect_account(applier, stop)
         if account and not stop.is_set():
@@ -328,6 +336,7 @@ def main():
         print(json.dumps({"kind": kind, **details}, ensure_ascii=False), file=wire, flush=True)
 
     request = json.loads(sys.stdin.readline())
+    browser_options = {"standard_browser": True} if sys.argv[1:] == ["--desktop"] else {}
     stop = Event()
     terminal = TerminalStream(publish)
 
@@ -348,11 +357,12 @@ def main():
                 if request["mode"] == "connect":
                     if account.get("identity"):
                         raise ValueError("This LinkedIn profile is already connected.")
-                    run_connection(browser_profile, generation, stop, publish)
+                    run_connection(browser_profile, generation, stop, publish, **browser_options)
                 else:
                     if request["mode"] != "agent" or not account.get("identity"):
                         raise ValueError("Connect a LinkedIn account before starting the agent.")
-                    run_agent(request["profile"], request["resume_path"], stop, publish, browser_profile, account["identity"])
+                    run_agent(request["profile"], request["resume_path"], stop, publish, browser_profile,
+                              account["identity"], **browser_options)
         except Exception as error:
             print(f"❌ Agent error: {error}")
             return 1

@@ -6,19 +6,22 @@ import re
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import uuid
 from collections import deque
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path, PureWindowsPath
-from threading import Condition, RLock, Thread, Timer
+from threading import BoundedSemaphore, Condition, RLock, Thread, Timer
 from unicodedata import normalize
 
 from flask import Flask, Response, g, jsonify, render_template, request, session
 from llm_engine import load_project_environment
-from public_demo import HOST as DEMO_HOST, install_demo_policy
+from public_demo import HOST as DEMO_HOST, OWNER_ENDPOINTS, install_demo_policy
+from desktop_worker import DesktopJob, DesktopQueue, DesktopUnavailable, OFFLINE
 from ai_routes import ai
 from applicant_context import database, knowledge
 from compatibility import assess
@@ -240,14 +243,14 @@ class AgentRun:
         with self.changed:
             return self.mode == "connect"
 
-    def start(self, profile, resume, generation):
-        self._launch("agent", generation, profile, resume)
+    def start(self, profile, resume, generation, **transport):
+        self._launch("agent", generation, profile, resume, **transport)
 
-    def connect_account(self, generation):
-        self._launch("connect", generation)
+    def connect_account(self, generation, **transport):
+        self._launch("connect", generation, **transport)
 
-    def _launch(self, mode, generation, profile=None, resume=None):
-        if self.command is None:
+    def _launch(self, mode, generation, profile=None, resume=None, desktop=None, token=None):
+        if self.command is None and desktop is None:
             raise RuntimeError("Browser automation requires private local mode.")
         with self.changed:
             if self.process is not None:
@@ -261,19 +264,23 @@ class AgentRun:
                     resume_path = Path(cache.name) / resume["name"]
                     resume_path.write_bytes(resume["buffer"])
                     payload.update(profile=profile, resume_path=str(resume_path))
-                worker_env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-                worker_env.pop("LINKEDIN_AGENT_SECRET_KEY", None)
-                worker_env.pop("JOB_AGENT_DEMO_SECRET_KEY", None)
-                process = subprocess.Popen(
-                    self.command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                    env=worker_env,
-                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
-                    start_new_session=os.name != "nt",
-                )
-                process.stdin.write(json.dumps(payload) + "\n")
-                process.stdin.flush()
-            except (OSError, ValueError):
+                if desktop is not None:
+                    snapshot = str(resume_path.relative_to(self.directory)) if resume else None
+                    process = desktop.enqueue(self.directory.name, token, mode, generation, snapshot, profile)
+                else:
+                    worker_env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+                    worker_env.pop("LINKEDIN_AGENT_SECRET_KEY", None)
+                    worker_env.pop("JOB_AGENT_DEMO_SECRET_KEY", None)
+                    process = subprocess.Popen(
+                        self.command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                        env=worker_env,
+                        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+                        start_new_session=os.name != "nt",
+                    )
+                    process.stdin.write(json.dumps(payload) + "\n")
+                    process.stdin.flush()
+            except (OSError, ValueError, RuntimeError, sqlite3.Error):
                 if process is not None:
                     self._end_process(process)
                     process.stdin.close()
@@ -412,9 +419,10 @@ class AgentRun:
             return True
 
     def _read(self, process, cache):
+        remote = isinstance(process, DesktopJob)
         try:
-            with process.stdout:
-                for raw in process.stdout:
+            with closing(process.lines()) if remote else process.stdout as lines:
+                for raw in lines:
                     try:
                         event = json.loads(raw)
                     except ValueError:
@@ -428,9 +436,10 @@ class AgentRun:
                             self._log("The local account status could not be saved.")
                             self._notify()
         finally:
-            exit_code = process.wait()
+            exit_code = process.result if remote else process.wait()
             try:
-                process.stdin.close()
+                if not remote:
+                    process.stdin.close()
                 if cache:
                     cache.cleanup()
             finally:
@@ -509,6 +518,9 @@ class AgentRun:
 
     def _request_stop(self, process):
         try:
+            if isinstance(process, DesktopJob):
+                process.cancel()
+                return
             process.stdin.close()
             try:
                 process.wait(timeout=2)
@@ -602,7 +614,9 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
     auth = AuthStore(directory / "dashboard.sqlite3")
     if public_demo:
         command = None
-        install_demo_policy(app)
+        desktop = DesktopQueue(auth)
+        owner_streams = BoundedSemaphore(2)
+        install_demo_policy(app, auth)
     else:
         command = worker_command or [sys.executable, "-B", "-u", str(ROOT / "frontend_runner.py")]
 
@@ -631,12 +645,22 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
     app.extensions.update(dashboard_auth=auth, user_dashboard=user_dashboard, close_workers=close_workers)
     install_auth(app, auth, lambda: g.dashboard.runs.close())
 
+    def desktop_transport():
+        return {"desktop": desktop, "token": session["login"]} if public_demo else {}
+
+    def visible_account():
+        if public_demo and g.user["role"] != "owner":
+            return {"status": "disconnected", "applicant_confirmed": False}
+        return g.dashboard.account_info()
+
     @app.before_request
     def check_local_request():
         if request.path.startswith("/api/") and request.method in {"POST", "PUT", "DELETE"} and request.headers.get("X-Dashboard-Request") != "1":
             return jsonify(error="Open the dashboard to make changes."), 403
         if request.endpoint in {"static", "login", "register"} or not getattr(g, "user", None):
             return
+        if public_demo and request.endpoint in OWNER_ENDPOINTS and g.user["role"] != "owner":
+            return jsonify(error="Owner access required."), 403
         g.dashboard = user_dashboard(g.user["id"])
         if request.method in {"POST", "PUT", "DELETE"} and request.endpoint not in {
                 "assistant.screen", "assistant.test_connection"}:
@@ -669,6 +693,10 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
     def browser_in_use(error):
         return jsonify(error=str(error)), 409
 
+    @app.errorhandler(DesktopUnavailable)
+    def desktop_unavailable(error):
+        return jsonify(error=str(error)), 503
+
     @app.errorhandler(ResumeToolError)
     def resume_tool_error(error):
         return jsonify(error=str(error)), error.status
@@ -679,7 +707,8 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
 
     @app.get("/")
     def index():
-        return render_template("index.html", current_user=g.user)
+        return render_template("index.html", current_user=g.user,
+                               browser_access=not public_demo or g.user["role"] == "owner")
 
     @app.get("/api/settings")
     def get_settings():
@@ -689,7 +718,7 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
         resume_exists = resume.is_file()
         return jsonify(profile=data.get("profile", DEFAULT_PROFILE), resume=resume.name if resume_exists else None,
                        resume_id=(data.get("resume") or {}).get("id") if resume_exists else None,
-                       resume_valid=dashboard.resume_ready(data), account=dashboard.account_info())
+                       resume_valid=dashboard.resume_ready(data), account=visible_account())
 
     @app.put("/api/profile")
     def put_profile():
@@ -702,7 +731,7 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
         dashboard.settings.save(data)
         dashboard.runs.refresh()
         return jsonify(message="Profile saved.", profile=profile, resume_valid=dashboard.resume_ready(data),
-                       account=dashboard.account_info())
+                       account=visible_account())
 
     @app.post("/api/resume")
     def post_resume():
@@ -786,7 +815,10 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
 
     @app.get("/api/linkedin/status")
     def linkedin_status():
-        return jsonify(account=g.dashboard.account_info())
+        account = g.dashboard.account_info()
+        if public_demo:
+            account["desktop_online"] = desktop.online()
+        return jsonify(account=account)
 
     @app.post("/api/linkedin/<action>")
     def manage_linkedin(action):
@@ -803,6 +835,8 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
             return jsonify(message="Applicant information confirmed.", account=dashboard.account_info())
         if action not in {"connect", "switch", "disconnect"}:
             return jsonify(error="Unknown LinkedIn account action."), 404
+        if public_demo and action in {"connect", "switch"} and not desktop.online():
+            raise DesktopUnavailable(OFFLINE)
         if action == "connect":
             if dashboard.runs.active() or dashboard.accounts.current().get("identity"):
                 return jsonify(error="Close the active worker or use Switch to change accounts."), 409
@@ -811,7 +845,7 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
         try:
             generation = dashboard.accounts.replace(reconnect=action != "disconnect")
             if generation:
-                dashboard.runs.connect_account(generation)
+                dashboard.runs.connect_account(generation, **desktop_transport())
         finally:
             dashboard.runs.refresh()
         if action == "disconnect":
@@ -834,7 +868,7 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
             return jsonify(error="Confirm that your saved applicant information matches your LinkedIn account."), 409
         try:
             resume = JobApplier._validate_resume(dashboard.settings.resume_path(data), profile)
-            dashboard.runs.start(profile, resume, account["generation"])
+            dashboard.runs.start(profile, resume, account["generation"], **desktop_transport())
         except ValueError as error:
             return jsonify(error=str(error)), 400
         return jsonify(message="Agent started."), 202
@@ -859,8 +893,17 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
     def events():
         dashboard = g.dashboard
         token = session["login"]
-        return Response(dashboard.runs.stream(lambda: auth.user(token) is not None, dashboard.account_info),
-                        mimetype="text/event-stream")
+        def authorized():
+            user = auth.user(token)
+            return user is not None and (not public_demo or user["role"] == "owner")
+
+        if public_demo and not owner_streams.acquire(blocking=False):
+            return jsonify(error="Close another live dashboard tab to reconnect."), 429
+        response = Response(dashboard.runs.stream(authorized, dashboard.account_info),
+                            mimetype="text/event-stream")
+        if public_demo:
+            response.call_on_close(owner_streams.release)
+        return response
 
     return app
 

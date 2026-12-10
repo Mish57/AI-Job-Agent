@@ -4,10 +4,12 @@ from collections import deque
 from threading import Lock
 from time import monotonic
 
-from flask import abort, request
+from flask import abort, request, session
 
 HOST = "ai-job-agent-vm.tail89938f.ts.net"
 ORIGIN = "https://" + HOST
+OWNER_ENDPOINTS = frozenset({"linkedin_status", "manage_linkedin", "start_agent", "stop_agent",
+                             "apply_current_cover_letter", "events"})
 DEMO_ENDPOINTS = frozenset({
     "static", "login", "register", "logout", "index", "get_settings", "put_profile", "post_resume",
     "analyze_resume", "generate_cover_letter", "check_job_compatibility",
@@ -43,13 +45,17 @@ class LoginWindow:
             return 0
 
 
-def install_demo_policy(app):
+def install_demo_policy(app, auth):
     @app.before_request
     def require_demo_origin():
         # Waitress normalizes the scheme at the one trusted loopback proxy hop.
         if not request.is_secure or request.host.lower() not in {HOST, HOST + ":443"}:
             abort(400)
-        if request.endpoint not in DEMO_ENDPOINTS:
+        if request.endpoint in OWNER_ENDPOINTS:
+            user = auth.user(session.get("login"))
+            if not user or user["role"] != "owner":
+                abort(404)
+        elif request.endpoint not in DEMO_ENDPOINTS:
             abort(404)
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             origin = request.headers.get("Origin")
