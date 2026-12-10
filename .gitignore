@@ -33,6 +33,7 @@ ENV/
 # Environment Variables & Secrets
 .env
 .env.*
+!.env.example
 *.env
 
 # Browser sessions, cache and cookies (Sensitive login & session data)

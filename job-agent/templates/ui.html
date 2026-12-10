@@ -1,0 +1,5 @@
+{% macro icon(name) -%}<svg class="icon" aria-hidden="true" focusable="false"><use href="{{ url_for('static',filename='assets/icons.svg') }}#{{ name }}"></use></svg>{%- endmacro %}
+{% macro brand() -%}<span class="brand"><span class="brand-icon">{{ icon('layers') }}</span>Job Agent</span>{%- endmacro %}
+{% macro heading(symbol, title, subtitle='', tone='violet') -%}
+<div class="panel-heading"><span class="icon-tile {{ tone }}">{{ icon(symbol) }}</span><div><h2>{{ title }}</h2>{% if subtitle %}<p>{{ subtitle }}</p>{% endif %}</div></div>
+{%- endmacro %}

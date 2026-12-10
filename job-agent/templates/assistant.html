@@ -1,0 +1,88 @@
+{% from 'ui.html' import icon, heading %}
+<section id="assistant-home" class="assistant-intro" aria-labelledby="assistant-title">
+  <div><h1 id="assistant-title">AI Screening Assistant</h1>
+  <p>Prepare application answers from your verified facts and saved responses.</p></div>
+  <a class="button outline" href="#local-demo">{{ icon('flask-conical') }} Try local form</a>
+</section>
+<dl class="workspace-summary" aria-label="Assistant workspace summary">
+  {% for symbol, label, id, tone in [('book-open','Confirmed fact categories','fact-count','violet'),('bookmark','Saved answers','memory-count','blue'),('workflow','AI provider','provider-overview','mint')] %}
+  <div><span class="icon-tile {{ tone }}">{{ icon(symbol) }}</span><div><dt>{{ label }}</dt><dd id="{{ id }}">—</dd></div></div>
+  {% endfor %}
+</dl>
+<div class="job-tools-grid assistant-workspace">
+  <section class="card stack" aria-label="AI Screening Assistant" id="screening">
+    {{ heading('sparkles','Question workspace','Analyze a screening question and review the answer.') }}
+    <p id="screen-job" class="field-note" hidden></p>
+    <label>Screening question<textarea id="screen-question" maxlength="1500" rows="4" placeholder="Paste a question from your application…"></textarea></label>
+    <details class="advanced"><summary>{{ icon('sliders-horizontal') }} Advanced options {{ icon('chevron-right') }}</summary>
+      <div class="fields"><label>Field type<select id="screen-type"><option value="auto">Detect automatically</option><option value="yes_no">Yes / No</option>
+      <option value="single_choice">Radio or dropdown</option><option value="multiple_choice">Checkboxes</option>
+      <option value="number">Number</option><option value="short_text">Short text</option><option value="long_text">Long text</option>
+    </select></label>
+      <label>Company<input id="screen-context" maxlength="300" placeholder="Optional"></label>
+      <label>Job ID<input class="mono" id="screen-job-id" maxlength="120" placeholder="Optional"></label>
+      <label class="full">Available options<textarea id="screen-options" rows="2" placeholder="One option per line"></textarea></label></div>
+    </details>
+    <div class="action-row"><button class="button primary" id="screen-suggest" type="button">{{ icon('wand-sparkles') }} Analyze question</button>
+      <span id="screen-status" role="status" class="field-note"></span></div>
+    <div id="authorized-questions" class="stack"></div><div id="screen-queue" class="stack"></div>
+  </section>
+  <section class="card stack" id="knowledge" aria-label="Applicant Knowledge Base">
+    {{ heading('book-open','Applicant Knowledge Base','Manage the facts your assistant can use.','blue') }}
+    <label>Fact category<select id="fact-category"></select></label>
+    <label><span>Confirmed facts <span class="optional">One per line</span></span><textarea id="fact-value" rows="3" maxlength="3000" placeholder="Enter facts you can confirm"></textarea></label>
+    <div class="action-row"><button id="fact-save" class="button outline" disabled>{{ icon('check') }} Save facts</button><span id="fact-indicator" class="metadata"></span></div>
+    <p class="feedback" role="status" id="fact-status"></p>
+    <details class="resume-review"><summary>{{ icon('file-text') }} Resume information <span id="excerpt-count" class="count">0</span>{{ icon('chevron-right') }}</summary>
+      <div id="fact-suggestions" class="stack"></div>
+      <p id="excerpt-empty" class="field-note">Analyze your resume to review extracted information. <a href="#resume-analysis">Resume analysis</a></p>
+    </details>
+  </section>
+</div>
+<section id="answer-memory" class="card stack chapter" aria-label="Answer Memory">
+  {{ heading('bookmark','Answer Memory','Search and manage your approved screening answers.','peach') }}
+  <div class="memory-filters"><label class="search-field"><span class="sr-only">Search approved questions and answers</span>{{ icon('search') }}<input id="memory-search" type="search" placeholder="Search questions or answers…"></label>
+    <label><span class="sr-only">Filter by scope</span><select id="memory-scope"><option value="">All scopes</option><option value="general">General answers</option><option value="company">Company-specific</option><option value="job">Job-specific</option><option value="legacy">Legacy scope</option></select></label>
+    <label><span class="sr-only">Filter by category</span><select id="memory-category"><option value="">All categories</option></select></label>
+  </div>
+  <div id="memory-list" class="stack"></div><p id="memory-status" role="status"></p>
+</section>
+<div class="job-tools-grid chapter">
+  <section class="card stack" id="ai-settings">{{ heading('settings-2','AI Settings','Provider configuration and connection status.','mint') }}
+    <div id="provider-config" class="config-row"></div>
+    <dl id="provider-details" class="config-list"></dl>
+    <label class="letter-review"><input id="cloud-consent" type="checkbox" disabled><span>Allow Gemini to process my resume, relevant facts, screening questions and job descriptions for analysis and suggestions.</span></label>
+    <div class="action-row"><button class="button outline" id="provider-test">Test connection</button><p id="provider-state" role="status" class="field-note">Connection untested</p></div>
+  </section>
+  <section class="card stack">{{ heading('workflow','Intelligent Answer Reuse','Choose how the assistant retrieves and saves answers.') }}
+      <form id="reuse-settings" class="stack">
+        {% for key, label in [('automatic','Enable automatic answer retrieval'),('memory','Reuse previously approved answers'),
+          ('semantic','Enable semantic question matching'),('gemini','Use Gemini for unfamiliar questions'),
+          ('ask_only_unknown','Ask only when additional information is required'),('save_default','Select save to memory by default when approving')] %}
+          <label class="letter-review"><input type="checkbox" name="{{ key }}" disabled><span>{{ label }}</span></label>
+        {% endfor %}
+        <button type="submit" class="button secondary" disabled>Save reuse settings</button>
+      </form>
+      <p class="feedback" id="reuse-status" role="status"></p>
+  </section>
+</div>
+<details class="card manual-career-tools" id="local-demo">
+  <summary>{{ icon("flask-conical") }} Try a local application form</summary>
+  <p>Try answer reuse with your saved profile. This two-step demonstration stays on the dashboard.</p>
+  <button id="demo-start" type="button" class="button secondary">Start local form</button>
+  <p class="step-indicator" id="demo-step" hidden></p>
+  <form id="demo-form" class="stack" hidden>
+    <fieldset hidden><legend>Location</legend>
+      <label>Which city do you currently live in?<input required></label>
+    </fieldset>
+    <fieldset hidden><legend>Interview availability</legend>
+      <label>Are you available for a weekend interview?<select required><option value="">Choose an answer</option><option>Yes</option><option>No</option></select></label>
+    </fieldset>
+    <p id="demo-status" role="status"></p>
+    <div id="demo-question"></div>
+    <button type="submit" class="button primary">Continue</button>
+  </form>
+  <section id="demo-review" class="stack" hidden><h3>Review local application</h3><div></div>
+    <button type="button" class="button secondary">Confirm local review</button>
+  </section>
+</details>

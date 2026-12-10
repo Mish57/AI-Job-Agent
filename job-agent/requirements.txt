@@ -8,3 +8,5 @@ pypdf2
 flask
 playwright-stealth
 schedule
+google-genai>=1.50,<4
+sentence-transformers>=5,<7

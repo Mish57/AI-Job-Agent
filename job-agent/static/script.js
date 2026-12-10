@@ -54,11 +54,84 @@ let lastLogId = 0;
 let currentJob = null;
 let transferringAttempt = null;
 
+let toastTimer;
+function notifyDashboard(message, kind = "success") {
+  const toast = byId("dashboard-toast");
+  toast.dataset.kind = kind;
+  toast.textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.textContent = ""; }, 4500);
+}
+
+(() => {
+  const rail = byId("workspace-navigation");
+  const toggle = byId("nav-toggle");
+  const close = byId("close-nav");
+  const scrim = document.querySelector(".mobile-scrim");
+  const small = matchMedia("(max-width:920px)");
+  function menu(open, restore = false) {
+    rail.classList.toggle("is-open",open);
+    toggle.setAttribute("aria-expanded",String(open));
+    scrim.hidden = !open;
+    document.querySelector(".dashboard-body").inert = open;
+    if (open) close.focus();
+    else if (restore) toggle.focus();
+  }
+  toggle.onclick = () => menu(true);
+  close.onclick = scrim.onclick = () => menu(false,true);
+  small.addEventListener("change", () => menu(false));
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !scrim.hidden) menu(false,true);
+  });
+  const links = [...rail.querySelectorAll("nav a")];
+  function mark(link) {
+    for (const item of links) {
+      if (item === link) item.setAttribute("aria-current","location");
+      else item.removeAttribute("aria-current");
+    }
+    byId("crumb-current").textContent = link.textContent.trim();
+  }
+  function reveal(hash) {
+    const target = byId(hash.slice(1));
+    if (!target) return;
+    if (target.matches("details")) target.open = true;
+    const link = links.find(a => a.hash === hash);
+    if (link) mark(link);
+  }
+  document.addEventListener("click", event => {
+    const link = event.target.closest('a[href^="#"]');
+    if (!link) return;
+    menu(false);
+    reveal(link.hash);
+    if (rail.contains(link)) {
+      const target = byId(link.hash.slice(1));
+      target.tabIndex = -1;
+      target.focus({preventScroll:true});
+    }
+  });
+  window.addEventListener("hashchange", () => reveal(location.hash));
+  reveal(location.hash);
+  let ticking = false;
+  window.addEventListener("scroll", () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      const reached = links.map(link => ({link, top:byId(link.hash.slice(1)).getBoundingClientRect().top}))
+        .filter(item => item.top < 100).sort((a,b) => b.top-a.top);
+      if (reached.length) mark(reached[0].link);
+    });
+  },{passive:true});
+})();
+
 function feedback(id, message = "", kind = "success") {
   const element = byId(id);
   element.textContent = message;
   element.dataset.kind = kind;
   element.hidden = !message;
+  if (message && (kind === "error" || ["profile-message","resume-message","fact-status","reuse-status","memory-status"].includes(id))) {
+    notifyDashboard(message,kind);
+  }
 }
 
 async function request(path, method = "GET", body, signal) {
@@ -123,6 +196,7 @@ function updateResume(filename, valid, id) {
 }
 
 function clearResumeAnalysis() {
+  document.dispatchEvent(new CustomEvent("resume-suggestions",{detail:[]}));
   analysisState = "idle";
   byId("analysis-results").hidden = true;
   byId("analysis-skills").replaceChildren();
@@ -143,6 +217,7 @@ function renderResumeAnalysis() {
 }
 
 function showResumeAnalysis(result) {
+  document.dispatchEvent(new CustomEvent("resume-suggestions", {detail: result.suggestions || []}));
   const skills = result.skills.map((skill) => {
     const tag = document.createElement("li");
     tag.textContent = skill;
@@ -197,7 +272,7 @@ analyzeResume.addEventListener("click", async () => {
   feedback("analysis-message");
   renderResumeAnalysis();
   try {
-    const result = await request("/api/resume/analysis", "POST");
+    const result = await request("/api/resume/analysis?structured=1", "POST");
     if (requestedResumeId !== resumeId) return;
     if (resumeId !== result.resume_id) await refreshAnalysisResume(requestedResumeId);
     if (resumeId === result.resume_id) showResumeAnalysis(result);
@@ -267,6 +342,21 @@ function showCoverLetter(result) {
   feedback("cover-tool-message", "Draft generated. Review it before copying or using it.");
 }
 
+function renderAssessment(container, assessment) {
+  container.querySelector(".assessment-details")?.remove();
+  if (!assessment) return;
+  const box = document.createElement("div");
+  box.className = "assessment-details";
+  const lines = [assessment.score === null ? "No recognized requirements to score." : "Requirement coverage: " + assessment.score + "%", assessment.method];
+  for (const row of assessment.criteria) {
+    lines.push(row.group + " · " + (row.supported ? "Supported" : "Evidence needed") + " · " + row.criterion);
+    if (row.evidence) lines.push(row.evidence);
+  }
+  for (const item of assessment.related) lines.push("Related " + item.source + " · " + item.text);
+  box.textContent = lines.join("\n");
+  container.prepend(box);
+}
+
 function renderOverlap(result, prefix = "") {
   const { score, matching_skills: matching, unmatched_skills: unmatched } = result;
   const band = score >= 80 ? "high" : score >= 50 ? "moderate" : "low";
@@ -290,7 +380,7 @@ async function runJobTool(tool) {
   if (!resumeId || uploading || activeJobTools.has(tool) || (isCover && !savedProfile)) return;
   const revision = jobRevision;
   const expectedResumeId = resumeId;
-  const path = isCover ? "/api/cover-letter" : "/api/job-compatibility";
+  const path = isCover ? "/api/cover-letter" : "/api/job-compatibility?hybrid=1";
   const details = {
     company: byId("tool-company").value,
     title: byId("tool-title").value,
@@ -306,7 +396,10 @@ async function runJobTool(tool) {
     if (revision !== jobRevision || result.resume_id !== resumeId) return;
     byId(tool + "-tool-results").hidden = false;
     if (isCover) showCoverLetter(result);
-    else feedback("compatibility-tool-message", renderOverlap(result));
+    else {
+      feedback("compatibility-tool-message", renderOverlap(result));
+      renderAssessment(byId("compatibility-tool-results"), result.assessment);
+    }
   } catch (error) {
     if (revision === jobRevision && expectedResumeId === resumeId) {
       feedback(tool + "-tool-message", error.message, "error");
@@ -354,6 +447,9 @@ byId("use-letter").addEventListener("click", () => {
 });
 
 function renderCurrentJob(next) {
+  if (next?.attempt_id !== currentJob?.attempt_id || Boolean(next?.assessment) !== Boolean(currentJob?.assessment)) {
+    renderAssessment(byId("current-match"),next?.assessment);
+  }
   const previous = currentJob;
   const changed = next?.attempt_id !== previous?.attempt_id;
   currentJob = next;
@@ -733,7 +829,9 @@ events.onmessage = ({ data }) => {
     logLines.replaceChildren();
   }
   runStatus = snapshot.status;
+  if (snapshot.ai_activity) byId("screen-status").textContent = snapshot.ai_activity;
   renderCurrentJob(snapshot.current_job);
+  document.dispatchEvent(new CustomEvent("screening-context", {detail: snapshot.current_job}));
   for (const [key, value] of Object.entries(snapshot.stats)) byId("stat-" + key).textContent = value;
   appendLogs(snapshot.logs);
   updateLinkedIn(snapshot.account);

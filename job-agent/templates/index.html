@@ -1,3 +1,4 @@
+{% from 'ui.html' import icon, brand %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -8,30 +9,44 @@
   <title>Job Agent Dashboard</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <script defer src="{{ url_for('static', filename='script.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='assistant.js') }}"></script>
 </head>
-<body>
+<body class="dashboard">
+  <a class="skip-link" href="#dashboard-main">Skip to content</a>
+  <aside class="sidebar" id="workspace-navigation">
+    <a class="brand-link" href="#assistant-home" aria-label="Job Agent home">{{ brand() }}</a>
+    <button id="close-nav" class="button ghost small" type="button">Close menu</button>
+    <nav aria-label="Workspace navigation">
+      {% for group, links in [('Workspace',[('assistant-home','sparkles','Screening assistant'),('agent-overview','panels-top-left','Agent dashboard'),('profile-form','user-round','Applicant profile'),('resume-analysis','file-text','Resume analysis'),('career-tools','briefcase-business','Career tools')]),
+                               ('Assistant tools',[('knowledge','book-open','Knowledge base'),('answer-memory','bookmark','Answer memory'),('ai-settings','settings-2','AI settings'),('local-demo','flask-conical','Local form')])] %}
+      <p class="nav-label">{{ group }}</p>
+      {% for id, symbol, label in links %}<a href="#{{ id }}" {% if id == 'assistant-home' %}aria-current="location"{% endif %}>{{ icon(symbol) }}<span>{{ label }}</span></a>{% endfor %}
+      {% endfor %}
+    </nav>
+    <div class="rail-foot">{{ icon('monitor') }} Local workspace</div>
+  </aside>
+  <div class="mobile-scrim" hidden></div>
+  <div class="dashboard-body">
   <header class="topbar">
-    <div class="shell topbar-inner">
-      <div class="brand">
-        <span class="brand-icon" aria-hidden="true"><span></span></span>
-        <span>Job Agent</span>
-      </div>
+    <div class="topbar-inner">
+      <button type="button" id="nav-toggle" class="button icon-button" aria-controls="workspace-navigation" aria-expanded="false" aria-label="Open navigation">{{ icon('menu') }}</button>
+      <div class="breadcrumb">{{ icon('panels-top-left') }}<span>Workspace</span>{{ icon('chevron-right') }}<strong id="crumb-current">Screening assistant</strong></div>
       <div class="dashboard-user">
         <span class="user-icon" aria-hidden="true">{{ current_user.full_name[:1]|upper }}</span>
         <span class="user-name">{{ current_user.full_name }}</span>
         <form method="post" action="{{ url_for('logout') }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button class="button secondary small" type="submit">Sign out</button>
+          <button class="button ghost small" type="submit">Sign out</button>
         </form>
       </div>
     </div>
   </header>
-
-  <main class="shell">
-    <section class="overview" aria-labelledby="page-title">
+  <main class="shell" id="dashboard-main" tabindex="-1">
+    {% include 'assistant.html' %}
+    <section class="overview chapter" id="agent-overview" aria-labelledby="page-title">
       <div class="overview-main">
         <div>
-          <h1 id="page-title">Application dashboard</h1>
+          <h2 class="page-heading" id="page-title">Application dashboard</h2>
           <p>Set up and monitor your LinkedIn application agent.</p>
         </div>
         <div class="agent-controls" aria-label="Agent controls">
@@ -45,7 +60,7 @@
         </div>
       </div>
       <p id="review-message" class="review-message" role="status" hidden>
-        Review the application in Chromium. You can submit it or close the application there.
+        Review the application in Chromium. For unfamiliar questions, open the <a href="#screening">screening assistant</a>.
       </p>
       <p id="agent-message" class="feedback" role="status" hidden></p>
       <p id="agent-requirements" class="field-note" hidden></p>
@@ -277,7 +292,7 @@
       </div>
     </div>
 
-    <details class="card manual-career-tools">
+    <details class="card manual-career-tools" id="career-tools">
       <summary>Manual Career Tools</summary>
       <div class="stack job-tools">
       <section class="card" aria-labelledby="job-details-title">
@@ -299,7 +314,7 @@
           <div class="card-header">
             <div>
               <h2 id="cover-tool-title">Cover Letter Generator</h2>
-              <p>Template-based draft using your saved profile and detected resume skills.</p>
+              <p>Review a draft tailored to this posting using your applicant information.</p>
             </div>
           </div>
           <div class="job-tool-actions">
@@ -364,6 +379,8 @@
       </div>
     </details>
   </main>
+  </div>
+  <div class="toast" id="dashboard-toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <template id="domain-template">
     <div class="domain-row">

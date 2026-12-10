@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,10 @@ from threading import Condition, RLock, Thread, Timer
 from unicodedata import normalize
 
 from flask import Flask, Response, g, jsonify, render_template, request, session
+from llm_engine import load_project_environment
+from ai_routes import ai
+from applicant_context import database, knowledge
+from compatibility import assess
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from applier import JobApplier, MAX_RESUME_BYTES
@@ -204,6 +209,7 @@ class AgentRun:
         self.version = 0
         self.attempt = None
         self.current_job = None
+        self.ai_activity = None
         self.letter_path = None
         self.mode = None
         self.generation = None
@@ -326,7 +332,7 @@ class AgentRun:
                 "attempt_id": self.attempt["id"], "status": "Opening application",
                 "message": "Waiting for the selected job in Chromium.", "letter_state": "waiting",
             }
-        elif (kind in {"job_context", "job_letter"} and self.attempt is not None and not self.stop_requested
+        elif (kind in {"job_context", "job_letter", "screening_review"} and self.attempt is not None and not self.stop_requested
               and self.attempt["id"] and event.get("attempt_id") == self.attempt["id"]):
             self._update_current_job(kind, event)
         elif (kind == "attempt_finished" and self.attempt is not None
@@ -362,9 +368,12 @@ class AgentRun:
 
     def _update_current_job(self, kind, event):
         current = self.current_job
-        if kind == "job_context" and current["status"] == "Opening application":
+        if kind == "screening_review":
+            current["screening_open"] = True
+            current["screening_questions"] = event.get("questions", [])
+        elif kind == "job_context" and current["status"] == "Opening application":
             current.update(status="Filling application", letter_state="waiting" if event.get("draft") else "unavailable", **{
-                key: event.get(key) for key in ("job", "match", "draft", "message", "match_note", "letter_note")
+                key: event.get(key) for key in ("job", "match", "draft", "message", "match_note", "letter_note","assessment")
             })
         elif kind == "job_letter":
             state = event.get("state")
@@ -377,6 +386,7 @@ class AgentRun:
         current = self.current_job
         if current is None:
             return
+        current["screening_open"] = False
         current["status"] = status
         if current["message"] == "Waiting for the selected job in Chromium.":
             current["message"] = MISSING_METADATA
@@ -527,6 +537,7 @@ class AgentRun:
                         "run_id": run_id, "status": self.status, "stats": self.stats.copy(),
                         "logs": [entry for entry in self.logs if entry["id"] > log_id],
                         "current_job": self.current_job.copy() if self.current_job else None,
+                        "ai_activity": self.ai_activity,
                     }
                     log_id = self.log_id
             if not authorized():
@@ -564,10 +575,12 @@ class UserDashboard:
 
 
 def create_app(data_dir=None, worker_command=None, secret_key=None):
+    load_project_environment()
     secret = secret_key or os.environ.get("LINKEDIN_AGENT_SECRET_KEY")
     if not secret or len(secret) < 32:
         raise RuntimeError("Set LINKEDIN_AGENT_SECRET_KEY to a persistent random secret of at least 32 characters.")
     app = Flask(__name__)
+    app.register_blueprint(ai)
     app.config.update(
         SECRET_KEY=secret, SESSION_COOKIE_NAME="job_agent_session", SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict", PERMANENT_SESSION_LIFETIME=timedelta(seconds=SESSION_SECONDS),
@@ -599,12 +612,13 @@ def create_app(data_dir=None, worker_command=None, secret_key=None):
 
     @app.before_request
     def check_local_request():
-        if request.path.startswith("/api/") and request.method in {"POST", "PUT"} and request.headers.get("X-Dashboard-Request") != "1":
+        if request.path.startswith("/api/") and request.method in {"POST", "PUT", "DELETE"} and request.headers.get("X-Dashboard-Request") != "1":
             return jsonify(error="Open the local dashboard to make changes."), 403
         if request.endpoint in {"static", "login", "register"} or not getattr(g, "user", None):
             return
         g.dashboard = user_dashboard(g.user["id"])
-        if request.method in {"POST", "PUT"}:
+        if request.method in {"POST", "PUT", "DELETE"} and request.endpoint not in {
+                "assistant.screen", "assistant.test_connection"}:
             g.dashboard.lock.acquire()
             g.dashboard_lock = g.dashboard.lock
             if not auth.user(session.get("login")):
@@ -695,9 +709,14 @@ def create_app(data_dir=None, worker_command=None, secret_key=None):
         if not data.get("resume"):
             return jsonify(error="Upload a PDF resume before analyzing it."), 404
         try:
-            resume, _, analysis = analyze_saved_resume(settings, data)
+            resume, analyzer, analysis = analyze_saved_resume(settings, data)
+            extra = {}
+            if request.args.get("structured") == "1":
+                with database(settings.directory) as db:
+                    consent = knowledge(db)["consent"]
+                extra["suggestions"] = analyzer.extract_suggestions(consent, analysis)
             return jsonify(resume=resume.name, resume_id=data["resume"]["id"], skills=analysis["top_skills"],
-                           roles=analysis["roles"], experience_level=analysis["experience_level"])
+                           roles=analysis["roles"], experience_level=analysis["experience_level"], **extra)
         except ResumeToolError:
             raise
         except Exception:
@@ -714,7 +733,9 @@ def create_app(data_dir=None, worker_command=None, secret_key=None):
         try:
             _, analyzer, analysis = analyze_saved_resume(settings, data)
             match = job_skill_match(analyzer, analysis, description)
-            letter = reviewed_letter_draft(data["profile"], company, title, description, match["matching_skills"])
+            with database(settings.directory) as db:
+                state = knowledge(db)
+            letter = reviewed_letter_draft(data["profile"], company, title, description, match["matching_skills"],state)
             return jsonify(letter=letter, skills=analysis["top_skills"], resume_id=data["resume"]["id"])
         except ResumeToolError:
             raise
@@ -730,6 +751,11 @@ def create_app(data_dir=None, worker_command=None, secret_key=None):
         try:
             resume, analyzer, analysis = analyze_saved_resume(settings, data)
             match = job_skill_match(analyzer, analysis, description)
+            if request.args.get("hybrid") == "1":
+                with database(settings.directory) as db:
+                    state = knowledge(db)
+                match["assessment"] = assess(description,analysis["top_skills"],state["facts"],data.get("profile",{}),
+                                             consent=state["consent"])
             return jsonify(resume=resume.name, resume_id=data["resume"]["id"], **match)
         except ResumeToolError:
             raise
@@ -819,6 +845,10 @@ def create_app(data_dir=None, worker_command=None, secret_key=None):
 
 
 if __name__ == "__main__":
+    with socket.socket() as listener_check:
+        listener_check.settimeout(1)
+        if listener_check.connect_ex(("127.0.0.1", 5000)) == 0:
+            sys.exit("Port 5000 already has a listener. Check its owner before restarting the dashboard.")
     try:
         dashboard = create_app()
     except RuntimeError as error:

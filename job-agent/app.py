@@ -16,14 +16,15 @@ def run_agent():
 
     # Enter your verified contact details and, optionally, a cover letter you have reviewed.
     user_data = {
-        "first_name": "Ghanisht",
-        "last_name": "Mehta",
-        "email": "ghanishttmehta@gmail.com",
-        "phone": "9466182363",
+        "experience_profile": {},  # CLI users must supply verified experience before answering years questions.
+        "first_name": os.environ.get("APPLICANT_FIRST_NAME", ""),
+        "last_name": os.environ.get("APPLICANT_LAST_NAME", ""),
+        "email": os.environ.get("APPLICANT_EMAIL", ""),
+        "phone": os.environ.get("APPLICANT_PHONE", ""),
         "cover_letter": "",
     }
     if not all(user_data[field].strip() for field in ("first_name", "last_name", "email", "phone")):
-        print("Add your verified contact details in app.py before running live applications.")
+        print("Set APPLICANT_FIRST_NAME, APPLICANT_LAST_NAME, APPLICANT_EMAIL and APPLICANT_PHONE before running live applications.")
         return
 
     analyzer = ResumeAnalyzer(resume_path)

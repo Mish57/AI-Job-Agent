@@ -10,6 +10,8 @@ from threading import Event, Thread
 from playwright.sync_api import Error as PlaywrightError
 
 from applier import JobApplier
+from applicant_context import database, knowledge
+from compatibility import assess
 from browser_accounts import DashboardApplier as AccountApplier, connect_account, verify_account
 from job_context import (
     MISSING_METADATA, REVIEWED_LETTER_FILE, DashboardResumeAnalyzer, authorized_job,
@@ -112,6 +114,8 @@ class DashboardApplier(AccountApplier):
         description = job["description"]
         match = None
         draft = None
+        assessment = None
+        state = {"facts":{}, "consent":False}
         match_note = ""
         letter_note = "A draft requires a verified company, job title and description."
         if not description:
@@ -122,18 +126,22 @@ class DashboardApplier(AccountApplier):
         else:
             try:
                 match = job_skill_match(self.job_analyzer, self.resume_analysis, description)
+                with database(self.letter_path.parent.parent) as db:
+                    state = knowledge(db)
+                assessment = assess(description,self.resume_analysis["top_skills"],state["facts"],self.job_profile,
+                                    job["location"],state["consent"])
             except Exception:
                 match_note = "Keyword matching failed for this job."
                 letter_note = "A job-specific draft is unavailable because keyword matching failed."
             if match is not None and job["company"] and job["title"]:
                 try:
                     draft = reviewed_letter_draft(self.job_profile, job["company"], job["title"],
-                                                  description, match["matching_skills"])
+                                                  description, match["matching_skills"],state)
                     letter_note = "Transfer becomes available when Chromium pauses at a verified cover letter field."
                 except Exception:
                     letter_note = "A job-specific cover letter could not be generated."
         self.has_draft = bool(draft)
-        self._job_event("job_context", job=job, match=match, draft=draft,
+        self._job_event("job_context", job=job, match=match, draft=draft, assessment=assessment,
                         match_note=match_note, letter_note=letter_note)
         print(f"  Current job analysis: authorized record matched to job {job_id}.")
 
@@ -206,6 +214,8 @@ class DashboardApplier(AccountApplier):
         print(f"  Current job cover letter: {message}")
 
     def _wait_for_manual_review(self, modal, confirmation):
+        self._job_event("screening_review", questions=(self.job or {}).get("screening_questions", []))
+        print("Screening assistant available on the dashboard for questions requiring applicant input.")
         if not self.has_draft or self.stop.is_set():
             return super()._wait_for_manual_review(modal, confirmation)
 

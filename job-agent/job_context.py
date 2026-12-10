@@ -66,6 +66,15 @@ def authorized_job(job_id):
             if not isinstance(value, str) or len(value) > limit:
                 return None
             job[key] = value.strip() if key == "description" else " ".join(value.split())
+        # A locally supplied record may also carry questions the applicant is authorized to use.
+        # Never read screening questions from LinkedIn's DOM.
+        supplied = data.get("screening_questions")
+        if isinstance(supplied,list) and 0 < len(supplied) <= 25:
+            from question_analyzer import classify
+            try:
+                job["screening_questions"] = [classify(item) for item in supplied if isinstance(item,dict)]
+            except ValueError:
+                pass
         return job
     except (OSError, ValueError):
         return None
@@ -77,9 +86,18 @@ def job_skill_match(analyzer, analysis, description):
     return {**match, "unmatched_skills": [skill for skill in analysis["top_skills"] if skill not in skills]}
 
 
-def reviewed_letter_draft(profile, company, title, description, matching_skills):
+def reviewed_letter_draft(profile, company, title, description, matching_skills, state=None):
     name = " ".join(f"{profile['first_name']} {profile['last_name']}".split())
-    draft = CoverLetterGenerator(name, matching_skills).generate(title, company, description)
+    generator = CoverLetterGenerator(name, matching_skills)
+    if state and state["consent"]:
+        from applicant_context import documents
+        from retrieval_engine import retrieve
+        evidence = retrieve(description, documents(state["facts"]))
+        evidence.extend({"source":"Resume keyword","text":s} for s in matching_skills)
+        letter = generator.grounded_draft(company,title,description,evidence,True)
+        if letter:
+            return letter
+    draft = generator.generate(title, company, description)
     opening, start, remainder = draft.partition("\n\nWith my experience in ")
     _, end, closing = remainder.rpartition("\n\nLooking forward to discussing")
     if not start or not end:

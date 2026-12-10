@@ -1,3 +1,4 @@
+{% from 'ui.html' import brand %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -10,7 +11,7 @@
 <body>
   <header class="topbar">
     <div class="shell topbar-inner">
-      <div class="brand"><span class="brand-icon" aria-hidden="true"><span></span></span><span>Job Agent</span></div>
+      {{ brand() }}
       <span class="local-label">Local dashboard</span>
     </div>
   </header>

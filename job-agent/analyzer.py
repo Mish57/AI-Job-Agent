@@ -2,6 +2,28 @@ import PyPDF2
 import json
 
 class ResumeAnalyzer:
+    def extract_suggestions(self, consent, analysis):
+        """Return reviewable resume quotes, never automatically verified facts."""
+        import llm_engine
+        from applicant_context import CATEGORIES
+        fallback = [{"category":"Technical skills","text":skill} for skill in analysis["top_skills"]]
+        if not consent or not llm_engine.config()["enabled"]:
+            return fallback
+        source = self.extract_text()[:18000]
+        try:
+            response = llm_engine.generate(consent,
+                "Extract education, skills, technologies, employment, internships, projects, certifications and achievements. "
+                "Return JSON {facts:[{category,text}]}. Use exact verbatim excerpts and the supplied categories only.",
+                {"categories":CATEGORIES,"resume":source})
+        except llm_engine.Unavailable:
+            return fallback
+        items = response.get("facts")
+        if not isinstance(items,list):
+            return fallback
+        return [{"category":r["category"],"text":r["text"]} for r in items[:60] if isinstance(r,dict) and isinstance(r.get("category"),str)
+                and r["category"] in CATEGORIES and isinstance(r.get("text"),str)
+                and 0 < len(r["text"].strip()) <= 500 and r["text"] in source] or fallback
+
     def __init__(self, resume_path):
         self.resume_path = resume_path
         self.skills = []
