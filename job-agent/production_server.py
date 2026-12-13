@@ -75,6 +75,10 @@ def main():
         actions.add_parser(name).add_argument("--email", required=True)
     args = parser.parse_args()
     try:
+        if not args.action:
+            from llm_engine import load_project_environment
+            load_project_environment()
+            configure_backend_network()
         app = create_app(public_demo=True)
         if args.action in {"grant-owner", "revoke-owner"}:
             change_owner(app, args.email, args.action == "grant-owner")
@@ -82,7 +86,6 @@ def main():
         if args.action:
             create_account(app, args.email, args.name)
             return
-        configure_backend_network()
         print(f"Job Agent dashboard for {ORIGIN} on 127.0.0.1:5000", flush=True)
         try:
             serve(app, **WAITRESS_OPTIONS)
