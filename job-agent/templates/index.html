@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <script defer src="{{ url_for('static', filename='script.js') }}"></script>
   <script defer src="{{ url_for('static', filename='assistant.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='network.js') }}"></script>
 </head>
 <body class="dashboard" data-mode="{{ 'public' if config.PUBLIC_DEMO else 'local' }}">
   <a class="skip-link" href="#dashboard-main">Skip to content</a>
@@ -18,7 +19,7 @@
     <button id="close-nav" class="button ghost small" type="button">Close menu</button>
     <nav aria-label="Workspace navigation">
       {% for group, links in [('Workspace',[('assistant-home','sparkles','Screening assistant'),('agent-overview','panels-top-left','Agent dashboard'),('profile-form','user-round','Applicant profile'),('resume-analysis','file-text','Resume analysis'),('career-tools','briefcase-business','Career tools')]),
-                               ('Assistant tools',[('knowledge','book-open','Knowledge base'),('answer-memory','bookmark','Answer memory'),('ai-settings','settings-2','AI settings'),('local-demo','flask-conical','Practice form')])] %}
+                               ('Assistant tools',[('knowledge','book-open','Knowledge base'),('answer-memory','bookmark','Answer memory'),('ai-settings','settings-2','AI settings'),('network-settings','monitor','Network and privacy'),('local-demo','flask-conical','Practice form')])] %}
       <p class="nav-label">{{ group }}</p>
       {% for id, symbol, label in links %}<a href="#{{ id }}" {% if id == 'assistant-home' %}aria-current="location"{% endif %}>{{ icon(symbol) }}<span>{{ label }}</span></a>{% endfor %}
       {% endfor %}
@@ -298,6 +299,37 @@
             <p id="log-empty">Activity appears when the agent starts.</p>
             <div id="log-lines" aria-live="off"></div>
           </div>
+        </section>
+
+        <section class="card stack" id="network-settings" aria-labelledby="network-heading">
+          <h2 id="network-heading">Network and Privacy Settings</h2>
+          <div>
+            <h3>Backend · Gemini requests</h3>
+            <p class="field-note" id="backend-network" role="status">Checking server settings…</p>
+            <p class="field-note">Only the server administrator can change this connection.</p>
+            {% if current_user.role == 'owner' %}
+            <button type="button" class="button secondary small" id="backend-exit" hidden>Show backend exit IP</button>
+            <p class="field-note" id="backend-ip" role="status"></p>
+            {% endif %}
+          </div>
+          {% if config.PUBLIC_DEMO %}
+          <div>
+            <h3>Personal browser · LinkedIn</h3>
+            <p class="field-note" id="personal-network" role="status">Open the updated companion to manage this computer.</p>
+            <p class="field-note">Dashboard sign-in and pairing use your normal HTTPS connection. Tor does not hide your identity from a signed-in service.</p>
+          </div>
+          <div class="stack" id="network-controls" hidden>
+            <label><input type="checkbox" id="personal-tor"> Require Tor for LinkedIn</label>
+            <label><input type="checkbox" id="personal-autostart"> Start the installed Windows Tor service when needed</label>
+            <div class="action-row">
+              <button class="button primary small" type="button" id="save-network">Save on this PC</button>
+              <button class="button secondary small" type="button" id="verify-network">Verify Tor</button>
+              <button class="button secondary small" type="button" id="personal-exit">Show Tor exit IP</button>
+            </div>
+            <p class="field-note">After changing modes, choose Switch LinkedIn Account and sign in again. The exit IP is a snapshot from the Tor check and can vary by destination.</p>
+            <p class="field-note" id="network-note" role="status"></p>
+          </div>
+          {% endif %}
         </section>
       </div>
     </div>

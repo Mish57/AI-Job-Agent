@@ -21,6 +21,7 @@ from unicodedata import normalize
 
 from flask import Flask, Response, g, jsonify, render_template, request, session, send_file
 from llm_engine import load_project_environment
+from proxy_manager import NetworkHealth, flag
 from public_demo import HOST as DEMO_HOST, ORIGIN, install_demo_policy
 from desktop_worker import DesktopJob, DesktopQueue, DesktopUnavailable, InvalidPacket
 from ai_routes import ai
@@ -587,6 +588,8 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
                         or secret == os.environ.get("LINKEDIN_AGENT_SECRET_KEY")):
         raise RuntimeError("The public dashboard requires its dedicated storage, worker policy and signing key.")
     app = Flask(__name__)
+    app.extensions["backend_network"] = NetworkHealth(flag("JOB_AGENT_BACKEND_TOR"),
+                                                      flag("JOB_AGENT_TOR_AUTOSTART"))
     app.register_blueprint(ai)
     app.config.update(
         SECRET_KEY=secret, PUBLIC_DEMO=public_demo, SESSION_COOKIE_SECURE=public_demo,
@@ -797,18 +800,32 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
             app.logger.exception("Job compatibility check failed.")
             return jsonify(error="Job compatibility check failed. Try again."), 500
 
+    @app.get("/api/network")
+    def network_status():
+        # Configuration is exclusively VM-local. No request can select a host or service.
+        return jsonify(app.extensions["backend_network"].status())
+
+    @app.post("/api/network/exit")
+    def network_exit():
+        if g.user["role"] != "owner":
+            return jsonify(error="Only the administrator can request the backend exit IP."), 403
+        ip = app.extensions["backend_network"].exit_ip()
+        if not ip:
+            return jsonify(error="No verified backend Tor exit is available."), 503
+        return jsonify(ip=ip)
+
     if public_demo:
         @app.get("/api/desktop/download")
         def companion_download():
             # Explicit source allowlist. Never package settings, secrets or user data.
             archive = BytesIO()
             with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
-                for module in ("companion", "browser_selection", "frontend_runner", "user_storage", "applier", "browser_accounts",
+                for module in ("companion", "browser_selection", "proxy_manager", "frontend_runner", "user_storage", "applier", "browser_accounts",
                                "applicant_context", "compatibility", "job_context", "searcher", "analyzer",
                                "cover_letter", "question_analyzer", "screening_memory", "llm_engine", "retrieval_engine"):
                     package.write(ROOT / (module + ".py"), module + ".py")
                 package.write(ROOT / "COMPANION.md", "COMPANION.md")
-                package.writestr("requirements.txt", "playwright>=1.46\nplaywright-stealth>=2\nrequests\n"
+                package.writestr("requirements.txt", "playwright>=1.46\nplaywright-stealth>=2\nrequests[socks]\n"
                                                       "beautifulsoup4\nPyPDF2\npython-dotenv\n")
             archive.seek(0)
             return send_file(archive, as_attachment=True, download_name="JobAgentCompanion.zip")

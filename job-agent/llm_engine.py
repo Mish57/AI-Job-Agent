@@ -9,6 +9,7 @@ from typing import Protocol
 
 from importlib import import_module
 from dotenv import dotenv_values
+from proxy_manager import ProxyManager, SOCKS, flag
 
 ENV_FILE = Path(__file__).resolve().with_name(".env")
 AI_KEYS = {"AI_ENABLED", "LLM_PROVIDER", "GEMINI_MODEL", "GEMINI_API_KEY", "LLM_TIMEOUT", "LLM_MAX_RETRIES"}
@@ -58,6 +59,7 @@ ERRORS = {
     "quota_exceeded": "Gemini reports that the project quota is exhausted.",
     "rate_limited": "Gemini rate-limited this request. Try again later.",
     "timeout": "The Gemini request timed out.",
+    "tor_unavailable": "Backend Tor verification failed. Gemini requests are blocked until Tor is available.",
     "network": "The server could not connect to Gemini.",
     "invalid_response": "Gemini returned an unexpected response format.",
     "sdk_incompatible": "The installed Google GenAI SDK does not support the configured request.",
@@ -127,7 +129,17 @@ class Gemini:
             retries = max(0, min(3, int(self.configuration.retries)))
         except ValueError:
             raise Unavailable("invalid_configuration") from None
-        http = types.HttpOptions(timeout=timeout * 1000, retry_options=types.HttpRetryOptions(attempts=1))
+        options = {}
+        if flag("JOB_AGENT_BACKEND_TOR"):
+            if not ProxyManager().is_tor():
+                raise Unavailable("tor_unavailable")
+            # Google GenAI uses either httpx or httpx2. Pin the transport explicitly
+            # so process-wide NO_PROXY and desktop environment settings cannot override it.
+            transport = {"proxy": SOCKS, "trust_env": False}
+            options = {"client_args": transport, "async_client_args": transport.copy()}
+        http = types.HttpOptions(timeout=timeout * 1000, retry_options=types.HttpRetryOptions(attempts=1), **options)
+        if options and http.client_args != options["client_args"]:
+            raise Unavailable("sdk_incompatible")
         with genai.Client(api_key=self.configuration.key, http_options=http) as client:
             for attempt in range(retries + 1):
                 try:

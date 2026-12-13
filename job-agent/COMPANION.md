@@ -38,3 +38,22 @@ Startup diagnostics appear in PowerShell. LinkedIn browser diagnostics appear in
 ```
 
 If the profile is locked, close the earlier companion and its browser windows. If device policy blocks startup, contact your administrator. Keep Windows security enabled.
+
+## Optional Tor for LinkedIn
+
+Use Tor only for permitted traffic. It does not make a signed-in account anonymous. Never use it to get around service restrictions, challenges or rate limits. There is no circuit rotation command. Network paths can still change naturally.
+
+1. Have your Windows administrator install a trusted Tor client service with SOCKS on 127.0.0.1 port 9050 only, on this PC. See [Windows setup in the deployment guide](https://github.com/Mish57/AI-Job-Agent/blob/cloud-deployment/DEPLOYMENT_AZURE.md#install-the-windows-tor-client). Tor Browser alone is insufficient. Never expose SOCKS or a control port through Funnel or a firewall.
+2. Start the companion normally and sign in. Under **Network and Privacy Settings**, select **Require Tor for LinkedIn** and optionally **Start the installed Windows Tor service when needed**. Click **Save on this PC**. The dashboard and its HTTPS pairing channel continue to use the normal network. Only LinkedIn browser traffic uses this setting. The server has its own configuration.
+3. Wait for a verified exit. The check goes through the local SOCKS proxy to the Tor Project. **Show Tor exit IP** requests the check IP on demand. Other sites may see different exits. If verification fails, check the service and choose **Verify Tor** after it has started. Requests are blocked while unavailable. Never disable Windows security to enable startup.
+4. Changing network modes requires **Switch LinkedIn Account** and manual sign-in again. Stop any active run before changing settings. The app never moves an authenticated profile between networks.
+
+The following commands are optional. Use one for the next account you sign into, then launch normally without flags. Preferences are stored per account in the companion's local user directory. To disable Tor, clear both boxes and save, or run the final command.
+
+```powershell
+.\.venv\Scripts\python.exe -B .\companion.py --tor
+.\.venv\Scripts\python.exe -B .\companion.py --tor --tor-autostart
+.\.venv\Scripts\python.exe -B .\companion.py --no-tor --no-tor-autostart
+```
+
+The app can request startup of the existing Windows service named Tor. It cannot install it, elevate itself, stop a shared service or launch a supplied executable. If service access is denied, ask the administrator to start it. Closing the companion stops its browser worker and leaves the Windows service alone.

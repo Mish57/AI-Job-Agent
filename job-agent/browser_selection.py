@@ -78,9 +78,13 @@ def launch_browser(playwright, settings_dir, *, preference=None, profile=None, v
     if profile is not None:
         profile = Path(profile)
         binding = profile / BINDING
+        saved_binding = _read(binding)
+        if (verified or binding.exists() or _profile_path(profile, "chromium") == profile) and (
+                saved_binding.get("tor", False) is not bool(options.get("proxy"))):
+            raise BrowserLaunchError("Network mode changed. Use Switch and sign in again before running the agent.")
         if verified:
             # Only the browser used for this connection may reuse its verified session.
-            bound = _read(binding).get("browser")
+            bound = saved_binding.get("browser")
             if not binding.exists() and _profile_path(profile, "chromium") == profile:
                 bound = "chromium"
             if bound not in order or not _profile_path(profile, bound).is_dir():
@@ -108,7 +112,7 @@ def launch_browser(playwright, settings_dir, *, preference=None, profile=None, v
         if not verified:
             if profile is not None:
                 try:
-                    write_json(binding, {"browser": browser})
+                    write_json(binding, {"browser": browser, "tor": bool(options.get("proxy"))})
                 except OSError:
                     instance.close()
                     raise BrowserLaunchError("Cannot save the LinkedIn browser binding. Check profile permissions.") from None

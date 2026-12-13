@@ -17,14 +17,15 @@ from urllib.parse import urldefrag
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 from browser_selection import BROWSERS, BrowserLaunchError, companion_root, launch_browser
-from user_storage import AccountStore, BrowserBusy, browser_lease, end_process, private_directory, write_json
+from proxy_manager import NetworkHealth
+from user_storage import AccountStore, BrowserBusy, browser_lease, end_process, private_directory, read_json, write_json
 
 
 ORIGIN = "https://ai-job-agent-vm.tail89938f.ts.net"
 RUNNER = [sys.executable, "-B", "-u", str(Path(__file__).with_name("frontend_runner.py")), "--desktop"]
 
 
-def session_transport(page, origin=ORIGIN):
+def session_transport(page, origin=ORIGIN, network=None):
     """Use the dedicated dashboard context's cookie jar. Never inspect LinkedIn cookies."""
     def on_dashboard():
         return not page.is_closed() and urldefrag(page.url).url == origin + "/"
@@ -36,6 +37,18 @@ def session_transport(page, origin=ORIGIN):
     csrf = page.locator('meta[name="csrf-token"]').get_attribute("content")
     headers = {"Origin": origin, "X-CSRF-Token": csrf, "X-Dashboard-Request": "1",
                "X-Companion-ID": secrets.token_hex(32)}
+
+    if network is not None:
+        # Only this paired dashboard document may change this PC's settings.
+        def local_settings(source, token, command):
+            if (source["page"] != page or source["frame"] != page.main_frame
+                    or not on_dashboard() or token != csrf):
+                return {"error": "Reopen the paired dashboard."}
+            try:
+                return network.handle(command)
+            except (OSError, RuntimeError, ValueError):
+                return {"error": "Cannot access local network settings. Check folder permissions."}
+        page.expose_binding("jobAgentPrivacy", local_settings)
 
     def sync(packet):
         if not on_dashboard():
@@ -76,7 +89,7 @@ def prepare(job, directory, temporary):
     return dict(data, profile=job["profile"], resume_path=str(resume))
 
 
-def run_job(job, directory, sync, command=RUNNER):
+def run_job(job, directory, sync, command=RUNNER, health=None):
     with tempfile.TemporaryDirectory(prefix="resume-", dir=directory) as temp:
         try:
             data = prepare(job, directory, Path(temp))
@@ -85,6 +98,9 @@ def run_job(job, directory, sync, command=RUNNER):
                 {"kind": "log", "text": "Local profile unavailable. Use Switch to reconnect on this computer."}]})
             return
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        if health is not None:
+            # Pin this child to the paired account's setting even if the parent environment changes.
+            env["JOB_AGENT_TOR_PRIVACY"] = "1" if health.enabled else "0"
         for key in ("JOB_AGENT_DEMO_SECRET_KEY", "LINKEDIN_AGENT_SECRET_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
             env.pop(key, None)
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -119,6 +135,13 @@ def run_job(job, directory, sync, command=RUNNER):
                 packet = {"id": job["id"], "events": batch}
                 if finished and events.empty():
                     packet["result"] = int(process.returncode != 0)
+                if health and health.enabled and "result" not in packet:
+                    state = health.status()
+                    if not state["checking"] and not state["verified"]:
+                        sync({"id": job["id"], "events": [{"kind": "log", "text":
+                              "Tor health check failed. Stopping the browser without switching to direct access."}]})
+                        stopped = True
+                        break
                 reply = sync(packet)
                 if "result" in packet:
                     break
@@ -144,36 +167,116 @@ def run_job(job, directory, sync, command=RUNNER):
             sync({"id": job["id"], "result": 1})
 
 
-def poll_once(sync, root, command=RUNNER):
+def poll_once(sync, root, command=RUNNER, network=None):
     job = sync({})
     if job.get("stop"):
         return
     if not re.fullmatch("[a-f0-9]{32}", job["user_id"]):
         raise ValueError("Invalid workspace.")
     directory = private_directory(root / job["user_id"])
+    if network:
+        network.pair(directory)
     if "id" in job:
-        run_job(job, directory, sync, command)
+        if network:
+            network.busy = True
+        try:
+            run_job(job, directory, sync, command, network.health if network else None)
+        finally:
+            if network:
+                network.busy = False
     else:
         store = AccountStore(directory)
         if store.current().get("generation") not in (None, job.get("generation")):
             store.replace(False)
 
 
+def configure_network(root, choice=None, autostart=None):
+    path = root / "network-settings.json"
+    saved = read_json(path)
+    if (not isinstance(saved, dict) or (path.exists() and type(saved.get("tor")) is not bool)
+            or type(saved.get("autostart", False)) is not bool):
+        raise ValueError("Invalid local network settings.")
+    enabled = saved.get("tor", False) if choice is None else choice
+    startup = saved.get("autostart", False) if autostart is None else autostart
+    if choice is not None or autostart is not None:
+        write_json(path, {"tor": enabled, "autostart": startup})
+    if enabled:
+        os.environ["JOB_AGENT_TOR_PRIVACY"] = "1"
+        print("Tor required for LinkedIn. Dashboard HTTPS stays on the normal connection.", flush=True)
+    else:
+        os.environ.pop("JOB_AGENT_TOR_PRIVACY", None)
+    return enabled
+
+
+class PersonalNetwork:
+    """Keep preferences and the optional IP result on the applicant's PC."""
+    def __init__(self, choice=None, autostart=None):
+        self.choice = choice
+        self.autostart = autostart
+        self.directory = None
+        self.health = None
+        self.busy = False
+
+    def pair(self, directory):
+        if self.directory is not None:
+            if directory != self.directory:
+                raise ConnectionError("Dashboard account changed.")
+            return
+        # Import the original branch's device-level preference on first use.
+        legacy = directory.parent / "network-settings.json"
+        if self.choice is None and not (directory / legacy.name).exists() and legacy.exists():
+            self.choice = configure_network(directory.parent)
+        self.directory = directory
+        self.configure(self.choice, self.autostart)
+
+    def configure(self, choice, autostart):
+        enabled = configure_network(self.directory, choice, autostart)
+        startup = read_json(self.directory / "network-settings.json").get("autostart", False)
+        self.health = NetworkHealth(enabled, startup)
+        self.health.status()
+
+    def handle(self, command):
+        if not self.health or not isinstance(command, dict):
+            return {"error": "Waiting for secure pairing."}
+        action = command.get("action")
+        if action == "status":
+            return {**self.health.status(), "busy": self.busy}
+        if self.busy:
+            return {"error": "Stop your browser workflow before changing or testing the connection."}
+        if action == "save" and all(type(command.get(k)) is bool for k in ("tor", "autostart")):
+            self.configure(command["tor"], command["autostart"])
+        elif action == "exit":
+            return {"ip": self.health.exit_ip()}
+        elif action != "verify":
+            return {"error": "Unknown network setting."}
+        return self.health.status(refresh=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", choices=("auto", *BROWSERS),
                         help="Save a preference on this computer. Use auto to reset automatic selection.")
+    network = parser.add_mutually_exclusive_group()
+    network.add_argument("--tor", dest="tor", action="store_true", default=None,
+                         help="Save local Tor privacy preference for the LinkedIn browser.")
+    network.add_argument("--no-tor", dest="tor", action="store_false",
+                         help="Save direct browsing preference.")
+    parser.add_argument("--tor-autostart", action=argparse.BooleanOptionalAction, default=None,
+                        help="Save whether to start an installed Windows Tor service when Tor is enabled.")
+    parser.set_defaults(tor=None)
     args = parser.parse_args()
     root = private_directory(companion_root())
     with browser_lease(root / "companion.lock"), sync_playwright() as playwright:
+        personal = PersonalNetwork(args.tor, args.tor_autostart)
+        print("The dashboard and companion pairing use normal HTTPS. Privacy settings apply to LinkedIn.")
         browser = launch_browser(playwright, root, preference=args.browser)
         try:
             page = browser.new_page()
             page.goto(ORIGIN + "/login")
             print("Sign in and use the dashboard in this window. Keep it open during your workflow.")
-            sync = session_transport(page)
+            sync = session_transport(page, network=personal)
             while True:
-                poll_once(sync, root)
+                poll_once(sync, root, network=personal)
                 page.wait_for_timeout(1500)
         finally:
             browser.close()

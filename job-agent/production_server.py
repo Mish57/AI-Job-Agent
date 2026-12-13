@@ -49,6 +49,16 @@ WAITRESS_OPTIONS = dict(
 )
 
 
+def configure_backend_network(app):
+    """Warm the proxy check without making the inbound site depend on Tor."""
+    health = app.extensions["backend_network"]
+    if health.enabled:
+        health.status()
+        print("Backend Tor requested. Gemini calls require a verified exit. Check Network and Privacy Settings.",
+              flush=True)
+    return health.enabled
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action")
@@ -66,6 +76,7 @@ def main():
         if args.action:
             create_account(app, args.email, args.name)
             return
+        configure_backend_network(app)
         print(f"Job Agent dashboard for {ORIGIN} on 127.0.0.1:5000", flush=True)
         try:
             serve(app, **WAITRESS_OPTIONS)

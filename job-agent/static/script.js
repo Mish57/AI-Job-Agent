@@ -155,7 +155,8 @@ async function request(path, method = "GET", body, signal) {
 }
 
 function browserReady() {
-  return !desktopStatus || (connected && linkedAccount.desktop_online && !linkedAccount.desktop_busy);
+  return !desktopStatus || (connected && linkedAccount.desktop_online && !linkedAccount.desktop_busy &&
+    desktopStatus.dataset.torBlocked !== "true");
 }
 
 function renderControls() {
@@ -704,7 +705,9 @@ stopAgent.addEventListener("click", () => controlAgent("stop"));
 
 function updateLinkedIn(account) {
   if (desktopStatus && typeof account.desktop_online === "boolean") {
-    desktopStatus.textContent = account.desktop_busy ? "Browser busy. Wait for the current workflow to finish."
+    desktopStatus.textContent = desktopStatus.dataset.torBlocked === "true"
+      ? "Tor is required. Check Network and Privacy Settings before connecting."
+      : account.desktop_busy ? "Browser busy. Wait for the current workflow to finish."
       : account.desktop_online ? "Personal browser online." : "Open the companion and sign in there to use your browser.";
   }
   if (account.stream_id === linkedAccount.stream_id && account.revision < linkedAccount.revision) {

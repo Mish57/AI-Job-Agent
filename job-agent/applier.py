@@ -11,6 +11,7 @@ import unicodedata
 from urllib.parse import urlsplit
 
 from browser_selection import companion_root, launch_browser
+from proxy_manager import BROWSER_SOCKS, ProxyManager, flag
 
 APPLY_DIALOGS = (
     "dialog[open], [role='dialog'], [aria-modal='true'], "
@@ -66,13 +67,15 @@ class JobApplier:
         session_dir = self.session_dir or os.path.join(script_dir, "data/browser_session")
         
         browser_args = ["--disable-blink-features=AutomationControlled"]
-        if self.use_tor:
-            browser_args.append("--proxy-server=socks5://127.0.0.1:9050")
 
         options = {} if self.standard_browser else dict(
             args=browser_args,
             user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
+        if self.use_tor or flag("JOB_AGENT_TOR_PRIVACY"):
+            ProxyManager().require()
+            options["proxy"] = {"server": BROWSER_SOCKS}
+            print("Local Tor exit verified. The LinkedIn browser requires the local SOCKS proxy.", flush=True)
         self.browser_context = launch_browser(
             self.playwright, companion_root() if self.standard_browser else session_dir,
             profile=session_dir, verified=self.verified_browser, **options,

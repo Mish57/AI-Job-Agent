@@ -18,6 +18,8 @@ git switch cloud-deployment
 git pull --ff-only origin cloud-deployment
 if ($LASTEXITCODE -ne 0) { throw 'Deployment branch update failed.' }
 Set-Location .\job-agent
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+if ($LASTEXITCODE) { throw 'Dependency installation failed.' }
 .\venv\Scripts\python.exe -B .\production_server.py
 ```
 
@@ -58,7 +60,7 @@ Use a private, non-shared OS account with Python 3.11 or later. No Azure desktop
 
 ```powershell
 $zip = Join-Path $HOME 'Downloads\JobAgentCompanion.zip'
-$client = Join-Path $env:LOCALAPPDATA 'JobAgentClient-Browsers'
+$client = Join-Path $env:LOCALAPPDATA 'JobAgentClient-Privacy'
 Expand-Archive -LiteralPath $zip -DestinationPath $client
 Set-Location $client
 py -m venv .venv
@@ -69,7 +71,7 @@ py -m venv .venv
 On subsequent visits run just these commands on the same PC.
 
 ```powershell
-Set-Location (Join-Path $env:LOCALAPPDATA 'JobAgentClient-Browsers')
+Set-Location (Join-Path $env:LOCALAPPDATA 'JobAgentClient-Privacy')
 .\.venv\Scripts\python.exe -B .\companion.py
 ```
 
@@ -136,3 +138,107 @@ $env:JOB_AGENT_TEST_INSTALLED_BROWSERS = '1'
 .\venv\Scripts\python.exe -B -m unittest discover -v
 Remove-Item Env:JOB_AGENT_TEST_INSTALLED_BROWSERS
 ```
+
+## Optional persistent Tor settings
+
+Both settings default to off and work independently.
+
+| Scope | Setting | Behavior |
+|---|---|---|
+| Azure Gemini calls | JOB_AGENT_BACKEND_TOR | Verifies Tor before constructing each Gemini client. Sets the SDK's explicit synchronous and asynchronous proxy options. Only the synchronous generation path is used and tested. |
+| Tor status and IP check | Same setting as each host | Requests uses SOCKS5 with remote DNS, environment inheritance disabled, a fixed HTTPS endpoint and no redirects. A missing listener or negative verdict is a failure. |
+| LinkedIn sign-in and agent on the PC | Personal browser settings | Playwright passes the fixed SOCKS proxy to each persistent launch attempt. Account and network changes require reconnecting. |
+| Dashboard and pairing | Normal HTTPS | The website, control connection and incoming Waitress/Funnel mapping stay on their usual routes. |
+| SQLite, search and retrieval | Local | Search constructs URLs for the browser. Embeddings only load cached weights. Database access is local. |
+
+This is scoped proxying. It makes no claim about unrelated processes, OS services, DNS outside those clients, extension traffic, browser background services, downloads or anonymity. Do not use Tor to evade platform rules. Manual sign-in, security challenges and final approval still apply. No circuit-change signals are used.
+
+### Install the Windows Tor client
+
+Install only on hosts where Tor is desired. On a managed PC have the administrator provision the service. If a trusted local service is already available, skip installation. This example targets Windows x64 on a fresh host. Do not replace a pre-existing listener.
+
+Download the current stable Windows x86_64 **Expert Bundle** and matching **Sig** from the [Tor Project](https://download.torproject.org/tor/). Save the pair in Downloads. Install Gpg4win and check the current signing key against the [Tor Project signature instructions](https://support.torproject.org/tor-browser/getting-started/verifying-tor-browser/). Run the following in an elevated PowerShell. Stop if the signature, service name or path differs from what you expect.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+if (Get-Service -Name Tor -ErrorAction SilentlyContinue) { throw 'A Tor service already exists.' }
+if (Get-NetTCPConnection -State Listen -LocalPort 9050 -ErrorAction SilentlyContinue) { throw 'SOCKS port is occupied.' }
+$bundle = Get-ChildItem "$HOME\Downloads\tor-expert-bundle-windows-x86_64-*.tar.gz" -File |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if (!$bundle -or !(Test-Path -LiteralPath ($bundle.FullName + '.asc'))) { throw 'Missing archive or signature.' }
+$homeTor = Join-Path $env:ProgramData 'JobAgentTor'
+if (Test-Path $homeTor) { throw 'Use a fresh installation directory.' }
+New-Item -ItemType Directory -Path $homeTor | Out-Null
+icacls.exe $homeTor /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-19:(OI)(CI)RX'
+if ($LASTEXITCODE) { throw 'Directory permission setup failed.' }
+Copy-Item -LiteralPath $bundle.FullName -Destination "$homeTor\bundle.tar.gz"
+Copy-Item -LiteralPath ($bundle.FullName + '.asc') -Destination "$homeTor\bundle.tar.gz.asc"
+gpg.exe --auto-key-locate nodefault,wkd --locate-keys torbrowser@torproject.org
+if ($LASTEXITCODE) { throw 'Signing key lookup failed.' }
+gpg.exe --output "$homeTor\tor.gpg" --export 0xEF6E286DDA85EA2A4BA7DE684E2C6E8793298290
+if ($LASTEXITCODE) { throw 'Signing key export failed.' }
+gpgv.exe --keyring "$homeTor\tor.gpg" "$homeTor\bundle.tar.gz.asc" "$homeTor\bundle.tar.gz"
+if ($LASTEXITCODE) { throw 'Signature verification failed. Do not install.' }
+tar.exe -xzf "$homeTor\bundle.tar.gz" -C $homeTor
+if ($LASTEXITCODE) { throw 'Bundle extraction failed.' }
+$tor = Join-Path $homeTor 'tor\tor.exe'
+$rc = Join-Path $homeTor 'torrc'
+$data = Join-Path $homeTor 'client-data'
+New-Item -ItemType Directory -Path $data | Out-Null
+icacls.exe $data /grant:r '*S-1-5-19:(OI)(CI)M'
+if ($LASTEXITCODE) { throw 'LocalService data permissions failed.' }
+@('ClientOnly 1','SocksPort 127.0.0.1:9050','ControlPort 0',('DataDirectory ' + $data.Replace('\','/'))) |
+    Set-Content -LiteralPath $rc -Encoding Ascii
+& $tor --verify-config -f $rc
+if ($LASTEXITCODE) { throw 'Tor configuration failed.' }
+& $tor --service install --options -f $rc
+if ($LASTEXITCODE) { throw 'Verify service installation before proceeding.' }
+Set-Service -Name Tor -StartupType Manual
+Start-Service -Name Tor
+Get-Service -Name Tor
+Get-NetTCPConnection -State Listen -LocalPort 9050 | Select-Object LocalAddress,LocalPort
+```
+
+Only 127.0.0.1 should listen on port 9050. Do not forward it, open firewall rules or enable the Tor control port. Allow time for bootstrap. In the project directory, run the check below. It prints no IP.
+
+```powershell
+.\venv\Scripts\python.exe -B .\proxy_manager.py
+```
+
+For the companion use its own `.\.venv\Scripts\python.exe` instead. The check requires a positive verdict from [Tor Project Check](https://check.torproject.org/api/ip). The endpoint returns an IP along with the verdict. The app discards the IP unless requested. A check IP can differ from another destination's exit.
+
+The optional startup setting asks Windows Service Control Manager to start only the existing service named Tor when it is stopped and the port is unused. Windows manages process lifetime. The app never starts a second executable, requests elevation or stops a shared service. When ordinary users lack start permissions, an administrator can set `Set-Service -Name Tor -StartupType Automatic` and run `Start-Service -Name Tor` once. Do not run the companion or Waitress as administrator.
+
+### Enable Azure Tor
+
+Use the Waitress account in the job-agent directory. Stop the existing server first. Install project requirements including socksio, the SOCKS transport dependency used by HTTPX and HTTPX2. Keep your existing signing key and AI credentials unchanged.
+
+```powershell
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+if ($LASTEXITCODE) { throw 'Dependency installation failed.' }
+.\venv\Scripts\python.exe -B .\proxy_manager.py
+if ($LASTEXITCODE) { throw 'Start Tor and wait for verification before enabling.' }
+$env:JOB_AGENT_BACKEND_TOR = '1'
+$env:JOB_AGENT_TOR_AUTOSTART = '1'
+[Environment]::SetEnvironmentVariable('JOB_AGENT_BACKEND_TOR','1','User')
+[Environment]::SetEnvironmentVariable('JOB_AGENT_TOR_AUTOSTART','1','User')
+.\venv\Scripts\python.exe -B .\production_server.py
+```
+
+Use 0 for the autostart variable to manage the service yourself. For service-hosted Waitress, set the same keys in the service environment or existing job-agent/.env file and restart it. Process environment values take precedence. The dashboard is read-only for server settings. Only the existing owner may request the VM's Tor exit IP. Do not publish that IP. No browser user can configure a proxy address or execute a server command.
+
+Check **Network and Privacy Settings** and then use the existing Gemini connection test with cloud consent. If Tor is unreachable, the dashboard stays available and protected outbound calls fail closed. After service recovery use the connection test again. Local routing tests only establish the proxy handshake. Verify the real service and provider on the VM. Leave the existing Funnel unchanged.
+
+### Disable and recover
+
+Stop Waitress and use the same environment mechanism you used to enable it. For the PowerShell setup above, run the following.
+
+```powershell
+$env:JOB_AGENT_BACKEND_TOR = '0'
+$env:JOB_AGENT_TOR_AUTOSTART = '0'
+[Environment]::SetEnvironmentVariable('JOB_AGENT_BACKEND_TOR','0','User')
+[Environment]::SetEnvironmentVariable('JOB_AGENT_TOR_AUTOSTART','0','User')
+.\venv\Scripts\python.exe -B .\production_server.py
+```
+
+For the personal browser, see [companion instructions](job-agent/COMPANION.md). Stop active work before switching. The administrator can use `Restart-Service Tor` to recover the Tor service. Use `Stop-Service Tor` only if no other clients depend on it.

@@ -10,6 +10,7 @@ HOST = "ai-job-agent-vm.tail89938f.ts.net"
 ORIGIN = "https://" + HOST
 DEMO_ENDPOINTS = frozenset({
     "linkedin_status", "manage_linkedin", "start_agent", "stop_agent", "apply_current_cover_letter",
+    "network_status", "network_exit",
     "events", "companion_sync", "companion_download",
     "static", "login", "register", "logout", "index", "get_settings", "put_profile", "post_resume",
     "analyze_resume", "generate_cover_letter", "check_job_compatibility",

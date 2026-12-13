@@ -22,7 +22,7 @@ from werkzeug.serving import make_server
 
 from frontend_server import DEFAULT_PROFILE, create_app
 from desktop_worker import DesktopQueue, DesktopUnavailable, InvalidPacket
-from companion import poll_once, session_transport
+from companion import PersonalNetwork, poll_once, session_transport
 from browser_selection import launch_browser
 from production_server import WAITRESS_OPTIONS, change_owner, create_account
 from public_demo import HOST, ORIGIN, LoginWindow
@@ -81,6 +81,40 @@ class PublicDeploymentTests(unittest.TestCase):
         h = self.login()
         for invalid in ({**h,"Origin":"https://other.example.invalid"}, {**h,"X-CSRF-Token":""}, {**h,"X-Dashboard-Request":""}):
             self.assertEqual(self.client.put("/api/profile",base_url=ORIGIN,headers=invalid,json={}).status_code,403)
+
+    def test_network_settings_cannot_mutate_backend_or_disclose_exit(self):
+        self.assertEqual(self.client.get("/api/network", base_url=ORIGIN).status_code, 401)
+        headers = self.login()
+        settings = self.client.get("/api/network", base_url=ORIGIN)
+        self.assertNotIn("ip", settings.json)
+        self.assertFalse(settings.json["tor"])
+        self.assertEqual(self.client.post("/api/network", base_url=ORIGIN, headers=headers,
+                                          json={"tor":True, "autostart":True}).status_code, 404)
+        with patch("proxy_manager.NetworkHealth.exit_ip", return_value="203.0.113.9") as lookup:
+            self.assertEqual(self.client.post("/api/network/exit", base_url=ORIGIN, headers=headers,
+                                              json={"role":"owner"}).status_code, 403)
+            lookup.assert_not_called()
+            self.auth.set_owner(self.auth.authenticate(self.email, self.password), True)
+            headers = self.login()
+            self.assertEqual(self.client.post("/api/network/exit", base_url=ORIGIN, json={}).status_code, 403)
+            lookup.assert_not_called()
+            self.assertEqual(self.client.post("/api/network/exit", base_url=ORIGIN, headers=headers,
+                                              json={}).json, {"ip":"203.0.113.9"})
+        self.assertFalse(self.app.extensions["backend_network"].enabled)
+
+    def test_unverified_backend_tor_keeps_website_available(self):
+        from production_server import configure_backend_network
+        from proxy_manager import NetworkHealth
+        self.app.extensions["backend_network"] = NetworkHealth(True, True)
+        with patch("proxy_manager.service_status", return_value="not installed") as check:
+            self.assertTrue(configure_backend_network(self.app))
+            self.login()
+            self.assertEqual(self.client.get("/api/settings", base_url=ORIGIN).status_code, 200)
+            status = self.client.get("/api/network", base_url=ORIGIN).json
+            self.assertEqual(status["service"], "not installed")
+            self.assertTrue(status["tor"])
+            self.assertFalse(status["verified"])
+            check.assert_called_once_with(True)
 
     def test_storage_and_worker_boundary(self):
         private = create_app()
@@ -364,10 +398,11 @@ class PublicDeploymentTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(response.data)) as package, tempfile.TemporaryDirectory() as temp:
             self.assertTrue(all(Path(name).name == name and (name.endswith(".py") or name in {"requirements.txt", "COMPANION.md"})
                                 for name in package.namelist()))
-            for name in ("browser_selection.py", "companion.py", "frontend_runner.py", "applier.py", "COMPANION.md"):
+            for name in ("proxy_manager.py", "browser_selection.py", "companion.py", "frontend_runner.py", "applier.py", "COMPANION.md"):
                 self.assertEqual(package.read(name), Path(__file__).with_name(name).read_bytes())
             self.assertIn(b"--browser edge", package.read("COMPANION.md"))
             self.assertIn(b"playwright", package.read("requirements.txt"))
+            self.assertIn(b"requests[socks]", package.read("requirements.txt"))
             self.assertNotIn("frontend_server.py", package.namelist())
             package.extractall(temp)
             subprocess.run([sys.executable, "-B", "-c", "import companion, frontend_runner"], cwd=temp, check=True)
@@ -522,8 +557,22 @@ class PublicDeploymentTests(unittest.TestCase):
                 page.get_by_label("Password", exact=True).fill(self.password)
                 page.get_by_role("button", name="Sign in").click()
                 expect(page).to_have_url(origin + "/")
-                sync = session_transport(page, origin)
-                self.assertIn("user_id", sync({}))
+                network = PersonalNetwork()
+                sync = session_transport(page, origin, network)
+                uid = sync({})["user_id"]
+                network.pair(self.auth.path.parent / "test-pc" / uid)
+                expect(page.locator("#personal-network")).to_contain_text("Direct mode")
+                with patch("proxy_manager.service_status", return_value="not installed"):
+                    page.locator("#personal-tor").check()
+                    page.locator("#save-network").click()
+                    expect(page.locator("#personal-network")).to_contain_text("Tor required")
+                    expect(page.locator("#personal-network")).to_contain_text("Unverified")
+                    self.assertTrue(network.health.enabled)
+                    expect(page.locator("#linkedin-connect")).to_be_disabled()
+                    page.locator("#personal-tor").uncheck()
+                    page.locator("#save-network").click()
+                    expect(page.locator("#personal-network")).to_contain_text("Direct mode")
+                self.assertFalse(network.health.enabled)
                 expect(page.locator("#linkedin-connect")).to_be_enabled()
                 page.locator("#linkedin-connect").click()
                 expect(page.locator("#linkedin-status")).to_have_text("Connecting")
