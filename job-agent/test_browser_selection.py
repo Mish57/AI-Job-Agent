@@ -115,6 +115,29 @@ class MockLaunchTests(unittest.TestCase):
                 user_data_dir=self.root / "user-one" / "edge", channel="msedge", headless=False)
 
 
+    def test_opt_in_local_proxy_kept_in_browser_fallback(self):
+        with patch.dict(os.environ, LOCALAPPDATA=str(self.root), JOB_AGENT_TOR_PRIVACY="1"), \
+                patch("applier.socket.create_connection"), patch("applier.time.sleep"):
+            applier = JobApplier(session_dir=self.root / "user-proxy")
+            applier.standard_browser = True
+            applier.playwright = self.pw
+            self.browser.launch_persistent_context.side_effect = [PlaywrightError("spawn UNKNOWN"), MagicMock()]
+            applier.start_session()
+            self.assertEqual(self.browser.launch_persistent_context.call_count, 2)
+            for call in self.browser.launch_persistent_context.call_args_list:
+                self.assertEqual(call.kwargs["proxy"], {"server": "socks5://127.0.0.1:9050"})
+
+    def test_opt_in_proxy_unavailable_does_not_launch_directly(self):
+        with patch.dict(os.environ, LOCALAPPDATA=str(self.root), JOB_AGENT_TOR_PRIVACY="1"), \
+                patch("applier.socket.create_connection", side_effect=ConnectionRefusedError()):
+            applier = JobApplier(session_dir=self.root / "user-proxy")
+            applier.standard_browser = True
+            applier.playwright = self.pw
+            with self.assertRaisesRegex(RuntimeError, "Local Tor SOCKS proxy unavailable"):
+                applier.start_session()
+            self.browser.launch_persistent_context.assert_not_called()
+
+
 @unittest.skipUnless(os.environ.get("JOB_AGENT_TEST_INSTALLED_BROWSERS") == "1",
                      "Opt in on a PC with Edge, Chrome and Playwright Chromium")
 class InstalledBrowserTests(unittest.TestCase):
