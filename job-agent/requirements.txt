@@ -11,3 +11,4 @@ playwright-stealth
 schedule
 google-genai>=1.50,<4
 sentence-transformers>=5,<7
+httpx[socks]>=0.28,<1
