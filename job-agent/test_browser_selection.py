@@ -138,6 +138,33 @@ class MockLaunchTests(unittest.TestCase):
             self.browser.launch_persistent_context.assert_not_called()
 
 
+    def test_tor_preference_persists_until_explicitly_disabled(self):
+        from companion import configure_network
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(configure_network(self.root))
+            self.assertTrue(configure_network(self.root, True))
+            self.assertTrue(configure_network(self.root))
+            self.assertEqual(os.environ["JOB_AGENT_TOR_PRIVACY"], "1")
+            self.assertFalse(configure_network(self.root, False))
+            self.assertFalse(configure_network(self.root))
+            self.assertNotIn("JOB_AGENT_TOR_PRIVACY", os.environ)
+
+    def test_backend_tor_is_opt_in_and_requires_verified_exit(self):
+        from production_server import configure_backend_network
+        with patch.dict(os.environ, {}, clear=True), patch("proxy_manager.ProxyManager.is_tor") as check:
+            self.assertFalse(configure_backend_network())
+            check.assert_not_called()
+            os.environ["JOB_AGENT_BACKEND_TOR"] = "1"
+            check.return_value = False
+            with self.assertRaisesRegex(RuntimeError, "did not verify as Tor"):
+                configure_backend_network()
+            self.assertNotIn("ALL_PROXY", os.environ)
+            check.return_value = True
+            self.assertTrue(configure_backend_network())
+            self.assertEqual(os.environ["ALL_PROXY"], "socks5h://127.0.0.1:9050")
+            self.assertIn("127.0.0.1", os.environ["NO_PROXY"])
+
+
 @unittest.skipUnless(os.environ.get("JOB_AGENT_TEST_INSTALLED_BROWSERS") == "1",
                      "Opt in on a PC with Edge, Chrome and Playwright Chromium")
 class InstalledBrowserTests(unittest.TestCase):
