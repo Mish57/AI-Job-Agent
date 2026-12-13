@@ -136,3 +136,7 @@ $env:JOB_AGENT_TEST_INSTALLED_BROWSERS = '1'
 .\venv\Scripts\python.exe -B -m unittest discover -v
 Remove-Item Env:JOB_AGENT_TEST_INSTALLED_BROWSERS
 ```
+
+## Optional persistent Tor settings
+
+The backend may opt in to proxy-aware outbound HTTP requests through a verified local Tor SOCKS service. Set `JOB_AGENT_BACKEND_TOR=1` in the existing project `.env` or production process environment after provisioning the local service, install updated requirements and restart the server. Startup verifies Tor through the Tor Project check endpoint and refuses to start if verification fails. This configures standard HTTP proxy environment variables; it does not guarantee that every SDK, download, DNS request or process honors them. Verify Gemini and other outbound clients separately before production use. Inbound Tailscale HTTPS and local database traffic remain unchanged. Do not use this setting to evade provider restrictions. Automatic IP rotation is not enabled. Remove or set the variable to `0` and restart to return to normal operation. The applicant companion has an independent, locally saved `--tor` / `--no-tor` preference; see COMPANION.md. Tor must be provisioned separately on each host where it is used.
