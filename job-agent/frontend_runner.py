@@ -91,7 +91,7 @@ class DashboardApplier(AccountApplier):
                 self._publish_job_context(jobs_page, modal)
             except Exception:
                 self._job_event("job_context", message=MISSING_METADATA)
-                print("  Current job analysis: could not read authorized details. Continuing in Chromium.")
+                print("  Current job analysis: could not read authorized details. Continuing in your browser.")
         return modal
 
     def _publish_job_context(self, jobs_page, modal):
@@ -143,7 +143,7 @@ class DashboardApplier(AccountApplier):
                 try:
                     draft = reviewed_letter_draft(self.job_profile, job["company"], job["title"],
                                                   description, match["matching_skills"],state)
-                    letter_note = "Transfer becomes available when Chromium pauses at a verified cover letter field."
+                    letter_note = "Transfer becomes available when the browser pauses at a verified cover letter field."
                 except Exception:
                     letter_note = "A job-specific cover letter could not be generated."
         self.has_draft = bool(draft)
@@ -191,7 +191,7 @@ class DashboardApplier(AccountApplier):
                             and self._matches_letter_job(dialog, page)):
                         self.letter_target = field
                         self._job_event("job_letter", state="ready",
-                                        message="Review the draft before transferring it to the open Chromium application.")
+                                        message="Review the draft before transferring it to the open application.")
             except (PlaywrightError, ValueError):
                 pass
             return
@@ -204,7 +204,7 @@ class DashboardApplier(AccountApplier):
         field = self.letter_target
         self.letter_resolved = True
         state = "unavailable"
-        message = "The verified application or its empty cover letter field changed. Review it in Chromium."
+        message = "The verified application or its empty cover letter field changed. Review it in your browser."
         try:
             letter = approval.get("letter")
             if (isinstance(letter, str) and 0 < len(letter.strip()) <= 12000
@@ -213,7 +213,7 @@ class DashboardApplier(AccountApplier):
                     and not self.stop.is_set()
                     and self._fill_empty_field(field, letter)):
                 state = "filled"
-                message = "Reviewed cover letter filled. Continue reviewing the application in Chromium."
+                message = "Reviewed cover letter filled. Continue reviewing the application in your browser."
         except (PlaywrightError, ValueError):
             pass
         self._job_event("job_letter", state=state, message=message)
@@ -247,7 +247,7 @@ class DashboardApplier(AccountApplier):
             }""")
         except (PlaywrightError, ValueError):
             self.letter_monitor = None
-            self._job_event("job_letter", state="unavailable", message="The cover letter field is unavailable in Chromium.")
+            self._job_event("job_letter", state="unavailable", message="The cover letter field is unavailable in your browser.")
         try:
             return super()._wait_for_manual_review(modal, confirmation)
         finally:
@@ -263,6 +263,7 @@ def run_agent(profile, resume_path, stop, publish, browser_profile, identity, *,
     user_data = applicant_data(profile)
     applier = DashboardApplier(session_dir=browser_profile, stop=stop)
     applier.standard_browser = standard_browser
+    applier.verified_browser = True
     try:
         applier._validate_resume(resume_path, user_data)
         if stop.is_set():
@@ -318,7 +319,7 @@ def run_connection(browser_profile, generation, stop, publish, *, standard_brows
     try:
         account = connect_account(applier, stop)
         if account and not stop.is_set():
-            print("Closing the verified Chromium session to save it for future agent runs.")
+            print("Closing the verified browser session to save it for future agent runs.")
     finally:
         applier.stop_session()
     if stop.is_set():

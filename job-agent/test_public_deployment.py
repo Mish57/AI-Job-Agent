@@ -23,6 +23,7 @@ from werkzeug.serving import make_server
 from frontend_server import DEFAULT_PROFILE, create_app
 from desktop_worker import DesktopQueue, DesktopUnavailable, InvalidPacket
 from companion import poll_once, session_transport
+from browser_selection import launch_browser
 from production_server import WAITRESS_OPTIONS, change_owner, create_account
 from public_demo import HOST, ORIGIN, LoginWindow
 
@@ -361,11 +362,18 @@ class PublicDeploymentTests(unittest.TestCase):
         self.login()
         response = self.client.get("/api/desktop/download", base_url=ORIGIN)
         with zipfile.ZipFile(io.BytesIO(response.data)) as package, tempfile.TemporaryDirectory() as temp:
-            self.assertTrue(all(Path(name).name == name and (name.endswith(".py") or name == "requirements.txt")
+            self.assertTrue(all(Path(name).name == name and (name.endswith(".py") or name in {"requirements.txt", "COMPANION.md"})
                                 for name in package.namelist()))
+            for name in ("browser_selection.py", "companion.py", "frontend_runner.py", "applier.py", "COMPANION.md"):
+                self.assertEqual(package.read(name), Path(__file__).with_name(name).read_bytes())
+            self.assertIn(b"--browser edge", package.read("COMPANION.md"))
+            self.assertIn(b"playwright", package.read("requirements.txt"))
             self.assertNotIn("frontend_server.py", package.namelist())
             package.extractall(temp)
             subprocess.run([sys.executable, "-B", "-c", "import companion, frontend_runner"], cwd=temp, check=True)
+            cli = subprocess.run([sys.executable, "-B", "companion.py", "--help"], cwd=temp,
+                                 check=True, capture_output=True, text=True)
+            self.assertIn("--browser", cli.stdout)
 
     def test_applicant_tools(self):
         h = self.login()
@@ -505,7 +513,8 @@ class PublicDeploymentTests(unittest.TestCase):
         self.app.config["TRUSTED_HOSTS"] = ["127.0.0.1"]
         with (patch("public_demo.HOST", host), patch("public_demo.ORIGIN", origin),
               patch("frontend_server.ORIGIN", origin), sync_playwright() as playwright):
-            browser = playwright.chromium.launch()
+            preference = "edge" if os.environ.get("JOB_AGENT_TEST_INSTALLED_BROWSERS") == "1" else "auto"
+            browser = launch_browser(playwright, self.auth.path.parent / "test-pc", preference=preference, headless=True)
             try:
                 page = browser.new_page(ignore_https_errors=True)
                 page.goto(origin + "/login")

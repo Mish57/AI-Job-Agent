@@ -10,6 +10,8 @@ import re
 import unicodedata
 from urllib.parse import urlsplit
 
+from browser_selection import companion_root, launch_browser
+
 APPLY_DIALOGS = (
     "dialog[open], [role='dialog'], [aria-modal='true'], "
     ".jobs-easy-apply-modal, .jobs-easy-apply-content, [data-test-modal], .artdeco-modal__content, "
@@ -46,6 +48,7 @@ class JobApplier:
     def __init__(self, use_tor=False, session_dir=None):
         self.use_tor = use_tor
         self.standard_browser = False
+        self.verified_browser = False
         self.session_dir = session_dir
         self.playwright = None
         self.browser_context = None
@@ -70,10 +73,9 @@ class JobApplier:
             args=browser_args,
             user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
-        self.browser_context = self.playwright.chromium.launch_persistent_context(
-            user_data_dir=session_dir,
-            headless=False,
-            **options,
+        self.browser_context = launch_browser(
+            self.playwright, companion_root() if self.standard_browser else session_dir,
+            profile=session_dir, verified=self.verified_browser, **options,
         )
         self.page = next((page for page in self.browser_context.pages if page.url == "about:blank"), None)
         if self.page is None:
@@ -318,7 +320,7 @@ class JobApplier:
         })""")
 
     def _wait_for_manual_review(self, modal, confirmation):
-        print("📊 Status: REVIEW REQUIRED (Review answers and submit or close the dialog in Chromium)", flush=True)
+        print("📊 Status: REVIEW REQUIRED (Review answers and submit or close the dialog in your browser)", flush=True)
         page = modal.page
         try:
             # Keep the browser open while the user moves between application steps.

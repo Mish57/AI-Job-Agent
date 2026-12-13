@@ -317,7 +317,7 @@ class AgentRun:
             if self.process is not process or self.mode != "connect":
                 return
             self.connection_timed_out = True
-            self._log("LinkedIn connection worker exceeded its deadline. Closing Chromium.")
+            self._log("LinkedIn connection worker exceeded its deadline. Closing the browser.")
             self._notify()
             self.stop()
 
@@ -343,7 +343,7 @@ class AgentRun:
             self.attempt = {"id": event.get("attempt_id"), "review": False, "failed": False, "skipped": False}
             self.current_job = {
                 "attempt_id": self.attempt["id"], "status": "Opening application",
-                "message": "Waiting for the selected job in Chromium.", "letter_state": "waiting",
+                "message": "Waiting for the selected job in your browser.", "letter_state": "waiting",
             }
         elif (kind in {"job_context", "job_letter", "screening_review"} and self.attempt is not None and not self.stop_requested
               and self.attempt["id"] and event.get("attempt_id") == self.attempt["id"]):
@@ -401,7 +401,7 @@ class AgentRun:
             return
         current["screening_open"] = False
         current["status"] = status
-        if current["message"] == "Waiting for the selected job in Chromium.":
+        if current["message"] == "Waiting for the selected job in your browser.":
             current["message"] = MISSING_METADATA
         if current["letter_state"] in {"waiting", "ready", "queued"}:
             current.update(letter_state="unavailable", letter_note="This application is no longer open for transfer.")
@@ -416,7 +416,7 @@ class AgentRun:
                     or data.get("job_id") != job["job"]["id"]):
                 return False
             write_json(self.letter_path, {key: data[key] for key in ("attempt_id", "job_id", "letter")})
-            job.update(letter_state="queued", letter_note="Waiting for Chromium to verify and fill the field.")
+            job.update(letter_state="queued", letter_note="Waiting for the browser to verify and fill the field.")
             self._notify()
             return True
 
@@ -803,10 +803,11 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
             # Explicit source allowlist. Never package settings, secrets or user data.
             archive = BytesIO()
             with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
-                for module in ("companion", "frontend_runner", "user_storage", "applier", "browser_accounts",
+                for module in ("companion", "browser_selection", "frontend_runner", "user_storage", "applier", "browser_accounts",
                                "applicant_context", "compatibility", "job_context", "searcher", "analyzer",
                                "cover_letter", "question_analyzer", "screening_memory", "llm_engine", "retrieval_engine"):
                     package.write(ROOT / (module + ".py"), module + ".py")
+                package.write(ROOT / "COMPANION.md", "COMPANION.md")
                 package.writestr("requirements.txt", "playwright>=1.46\nplaywright-stealth>=2\nrequests\n"
                                                       "beautifulsoup4\nPyPDF2\npython-dotenv\n")
             archive.seek(0)
@@ -859,7 +860,7 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
             dashboard.runs.refresh()
         if action == "disconnect":
             return jsonify(message="LinkedIn account disconnected.", account=visible_account())
-        return jsonify(message="Sign in directly on LinkedIn in Chromium.", account=visible_account()), 202
+        return jsonify(message="Sign in directly on LinkedIn in the browser window.", account=visible_account()), 202
 
     @app.post("/api/start")
     def start_agent():

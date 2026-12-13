@@ -478,7 +478,7 @@ function renderCurrentJob(next) {
   if (next?.letter_state !== previous?.letter_state && !changed) feedback("current-letter-feedback");
 
   const idleMessage = runStatus === "running"
-    ? "Waiting for the agent to select a job in Chromium."
+    ? "Waiting for the agent to select a job in your browser."
     : "Start the agent to view current job details, resume compatibility and a personalized cover letter.";
   byId("current-job-message").textContent = next ? next.message || "" : idleMessage;
   byId("current-job-message").hidden = next && !next.message;
@@ -518,7 +518,7 @@ function renderCurrentLetterControls() {
   const transfer = byId("transfer-letter");
   transfer.disabled = !editable || !connected || runStatus !== "review_required" ||
     state !== "ready" || !reviewed.checked || !draft.value.trim();
-  transfer.textContent = sending || state === "queued" ? "Transferring…" : "Fill Cover Letter in Chromium";
+  transfer.textContent = sending || state === "queued" ? "Transferring…" : "Fill Cover Letter in your browser";
 }
 
 byId("current-letter-draft").addEventListener("input", () => {
@@ -754,8 +754,8 @@ function renderLinkedIn() {
   const status = byId("linkedin-status");
   status.dataset.state = linkedAccount.status;
   status.textContent = verified ? "Connected" : signingIn ? "Connecting" : "Disconnected";
-  byId("linkedin-name").textContent = verified ? linkedAccount.name || "Account verified in Chromium."
-    : "Sign in directly through Chromium.";
+  byId("linkedin-name").textContent = verified ? linkedAccount.name || "Account verified in your browser."
+    : "Sign in directly through your browser.";
   byId("linkedin-instructions").hidden = !signingIn;
   byId("linkedin-connect").hidden = verified || signingIn;
   byId("linkedin-switch").hidden = !verified;

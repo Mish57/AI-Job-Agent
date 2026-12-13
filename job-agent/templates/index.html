@@ -60,7 +60,7 @@
         </div>
       </div>
       <p id="review-message" class="review-message" role="status" hidden>
-        Review the application in Chromium. For unfamiliar questions, open the <a href="#screening">screening assistant</a>.
+        Review the application in your browser. For unfamiliar questions, open the <a href="#screening">screening assistant</a>.
       </p>
       <p id="agent-message" class="feedback" role="status" hidden></p>
       <p id="agent-requirements" class="field-note" hidden></p>
@@ -139,7 +139,7 @@
               <span>I reviewed this letter and confirmed it is accurate for this application.</span>
             </label>
             <div class="job-tool-actions">
-              <button type="button" class="button primary small" id="transfer-letter" disabled>Fill Cover Letter in Chromium</button>
+              <button type="button" class="button primary small" id="transfer-letter" disabled>Fill Cover Letter in your browser</button>
             </div>
             <p class="feedback" id="current-letter-feedback" role="status" hidden></p>
           </div>
@@ -207,18 +207,19 @@
           <div class="card-header linkedin-header">
             <div>
               <h2 id="linkedin-title">LinkedIn account</h2>
-              <p id="linkedin-name">Sign in directly through Chromium.</p>
+              <p id="linkedin-name">Sign in directly through your browser.</p>
             </div>
             <span class="status-pill" id="linkedin-status" data-state="disconnected" aria-live="polite">Disconnected</span>
           </div>
-          <p id="linkedin-instructions" class="linkedin-instructions" hidden>Sign in and complete any security checks in Chromium. Open LinkedIn Home to finish verification.</p>
+          <p id="linkedin-instructions" class="linkedin-instructions" hidden>Sign in and complete any security checks in your browser. Open LinkedIn Home to finish verification.</p>
           {% if config.PUBLIC_DEMO %}
           <p class="field-note" id="desktop-status" role="status">Checking your browser companion…</p>
           <details>
             <summary>Set up your personal browser</summary>
             <p class="field-note"><a href="/api/desktop/download" download>Download the companion</a> on your own PC. Extract the ZIP into a new folder. With Python 3.11 or later, open PowerShell there and run</p>
-            <p class="field-note"><code>py -m venv .venv<br>.\.venv\Scripts\python -m pip install -r requirements.txt<br>.\.venv\Scripts\python -m playwright install chromium<br>.\.venv\Scripts\python companion.py</code></p>
-            <p class="field-note">Sign in and use the dashboard in the window that opens. Keep it open while working. On future visits, run just the last command. Use Switch if you change computers.</p>
+            <p class="field-note"><code>py -m venv .venv<br>.\.venv\Scripts\python -m pip install -r requirements.txt<br>.\.venv\Scripts\python companion.py</code></p>
+            <p class="field-note">Automatic (recommended) tries Chromium, Microsoft Edge and Google Chrome. Installed Edge or Chrome is enough. To save a preference, add <code>--browser edge</code>, <code>--browser chrome</code> or <code>--browser chromium</code> to the last command. Use <code>--browser auto</code> to reset.</p>
+            <p class="field-note">Sign in and use the dashboard in the window that opens. Keep it open while working. On future visits, run just the last command. Use Switch to reconnect LinkedIn on a different computer or browser.</p>
           </details>
           {% endif %}
           <div class="linkedin-actions">

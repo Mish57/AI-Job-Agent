@@ -80,7 +80,7 @@ def _account_evidence(page, open_menu):
     page_url = page.url
     parts = urlsplit(page_url)
     if parts.scheme != "https" or parts.netloc not in PRIVATE_HOSTS:
-        return None, "Waiting for Chromium to reach LinkedIn."
+        return None, "Waiting for the browser to reach LinkedIn."
     path = parts.path.rstrip("/")
     if re.match(r"^/(?:login|uas|checkpoint|authwall|challenge|start)(?:/|$)", path):
         return None, "Waiting for manual sign-in or a LinkedIn security check."
@@ -138,7 +138,7 @@ def _account_evidence(page, open_menu):
     names = {" ".join(text.split()) for text in names.filter(visible=True).all_text_contents() if text.strip()}
     name = next(iter(names)) if len(names) == 1 else None
     if page.url != page_url:
-        return None, "Chromium changed pages during verification. Checking the new page."
+        return None, "The browser changed pages during verification. Checking the new page."
     return {"identity": members.pop(), "name": name[:120] if name else None}, "Authenticated self-profile verified."
 
 
@@ -155,7 +155,7 @@ def wait_for_account(applier, stop, timeout, page=None):
         candidates = [page] if page is not None else applier.browser_context.pages
         pages = [candidate for candidate in candidates if not candidate.is_closed()]
         if not pages:
-            print("LinkedIn verification stopped because Chromium closed.")
+            print("LinkedIn verification stopped because the browser closed.")
             return None
         message = None
         for candidate in pages:
@@ -167,7 +167,7 @@ def wait_for_account(applier, stop, timeout, page=None):
             try:
                 account, message = _account_evidence(candidate, open_menu)
             except PlaywrightError:
-                message = "Waiting for Chromium to finish navigating or loading the account menu."
+                message = "Waiting for the browser to finish navigating or loading the account menu."
                 continue
             if account:
                 print(f"LinkedIn verification: {message}")
@@ -186,7 +186,7 @@ def wait_for_account(applier, stop, timeout, page=None):
 
 def connect_account(applier, stop, timeout=LOGIN_TIMEOUT_SECONDS):
     applier.start_session()
-    print(f"Sign in on LinkedIn in Chromium and complete any checks there. Verification will wait up to {timeout} seconds.")
+    print(f"Sign in on LinkedIn in the browser window and complete any checks there. Verification will wait up to {timeout} seconds.")
     applier.page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
     return wait_for_account(applier, stop, timeout=timeout)
 

@@ -1,4 +1,5 @@
 """Run on the applicant's computer. No listening port, remote input or desktop sharing."""
+import argparse
 import base64
 import json
 import os
@@ -15,7 +16,8 @@ from urllib.parse import urldefrag
 
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
-from user_storage import AccountStore, browser_lease, end_process, private_directory, write_json
+from browser_selection import BROWSERS, BrowserLaunchError, companion_root, launch_browser
+from user_storage import AccountStore, BrowserBusy, browser_lease, end_process, private_directory, write_json
 
 
 ORIGIN = "https://ai-job-agent-vm.tail89938f.ts.net"
@@ -158,9 +160,13 @@ def poll_once(sync, root, command=RUNNER):
 
 
 def main():
-    root = private_directory(Path(os.environ.get("LOCALAPPDATA", Path.home())) / "AIJobAgentCompanion")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", choices=("auto", *BROWSERS),
+                        help="Save a preference on this computer. Use auto to reset automatic selection.")
+    args = parser.parse_args()
+    root = private_directory(companion_root())
     with browser_lease(root / "companion.lock"), sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=False)
+        browser = launch_browser(playwright, root, preference=args.browser)
         try:
             page = browser.new_page()
             page.goto(ORIGIN + "/login")
@@ -176,5 +182,15 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (KeyboardInterrupt, PlaywrightError, OSError, RuntimeError, ValueError):
-        sys.exit("Companion closed. To reconnect, restart the companion and sign in again.")
+    except KeyboardInterrupt:
+        print("Companion stopped.")
+    except (BrowserLaunchError, BrowserBusy) as error:
+        sys.exit(str(error))
+    except ConnectionError:
+        sys.exit("Dashboard closed, signed out or declined the request. Restart the companion and sign in.")
+    except PlaywrightError:
+        sys.exit("Playwright lost the browser or could not reach the dashboard. Check the window and HTTPS connection.")
+    except OSError:
+        sys.exit("Cannot access the local companion files or start the worker. Check folder permissions and available space.")
+    except (RuntimeError, ValueError):
+        sys.exit("Invalid local profile or dashboard response. Check the companion version and reconnect.")
