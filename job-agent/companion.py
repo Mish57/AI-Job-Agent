@@ -17,7 +17,7 @@ from urllib.parse import urldefrag
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 from browser_selection import BROWSERS, BrowserLaunchError, companion_root, launch_browser
-from user_storage import AccountStore, BrowserBusy, browser_lease, end_process, private_directory, write_json
+from user_storage import AccountStore, BrowserBusy, browser_lease, end_process, private_directory, read_json, write_json
 
 
 ORIGIN = "https://ai-job-agent-vm.tail89938f.ts.net"
@@ -159,20 +159,34 @@ def poll_once(sync, root, command=RUNNER):
             store.replace(False)
 
 
+def configure_network(root, choice=None):
+    path = root / "network-settings.json"
+    saved = read_json(path)
+    enabled = saved.get("tor") is True if isinstance(saved, dict) else False
+    if choice is not None:
+        enabled = choice
+        write_json(path, {"tor": enabled})
+    if enabled:
+        os.environ["JOB_AGENT_TOR_PRIVACY"] = "1"
+        print("Saved Tor privacy mode: local SOCKS service required for the LinkedIn browser.", flush=True)
+    else:
+        os.environ.pop("JOB_AGENT_TOR_PRIVACY", None)
+    return enabled
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", choices=("auto", *BROWSERS),
                         help="Save a preference on this computer. Use auto to reset automatic selection.")
-    parser.add_argument("--tor", action="store_true",
-                        help="Use an existing local Tor SOCKS proxy for the LinkedIn browser. No IP rotation.")
+    network = parser.add_mutually_exclusive_group()
+    network.add_argument("--tor", dest="tor", action="store_true", default=None,
+                         help="Save local Tor privacy preference for the LinkedIn browser.")
+    network.add_argument("--no-tor", dest="tor", action="store_false",
+                         help="Save direct browsing preference.")
     args = parser.parse_args()
-    if args.tor:
-        os.environ["JOB_AGENT_TOR_PRIVACY"] = "1"
-        print("Tor privacy mode requested for the LinkedIn browser only. A local Tor service must be running.", flush=True)
-    else:
-        os.environ.pop("JOB_AGENT_TOR_PRIVACY", None)
     root = private_directory(companion_root())
     with browser_lease(root / "companion.lock"), sync_playwright() as playwright:
+        configure_network(root, args.tor)
         browser = launch_browser(playwright, root, preference=args.browser)
         try:
             page = browser.new_page()
