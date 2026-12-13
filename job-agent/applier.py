@@ -6,6 +6,7 @@ from io import BytesIO
 from pathlib import Path
 import time
 import os
+import socket
 import re
 import unicodedata
 from urllib.parse import urlsplit
@@ -73,6 +74,15 @@ class JobApplier:
             args=browser_args,
             user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
+        if self.standard_browser and os.environ.get("JOB_AGENT_TOR_PRIVACY") == "1":
+            # The applicant opts in locally. Do not rotate circuits or fall back to a direct connection.
+            try:
+                with socket.create_connection(("127.0.0.1", 9050), timeout=3):
+                    pass
+            except OSError:
+                raise RuntimeError("Local Tor SOCKS proxy unavailable on port 9050. Start your local Tor service or restart without --tor.") from None
+            options["proxy"] = {"server": "socks5://127.0.0.1:9050"}
+            print("Using the requested local SOCKS proxy for this browser; Tor connectivity is not independently verified.", flush=True)
         self.browser_context = launch_browser(
             self.playwright, companion_root() if self.standard_browser else session_dir,
             profile=session_dir, verified=self.verified_browser, **options,
