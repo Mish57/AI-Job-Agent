@@ -4,7 +4,8 @@ import json
 import os
 import re
 import shutil
-import signal
+import zipfile
+from io import BytesIO
 import socket
 import sqlite3
 import subprocess
@@ -15,13 +16,13 @@ from collections import deque
 from contextlib import closing
 from datetime import timedelta
 from pathlib import Path, PureWindowsPath
-from threading import BoundedSemaphore, Condition, RLock, Thread, Timer
+from threading import Condition, RLock, Thread, Timer
 from unicodedata import normalize
 
-from flask import Flask, Response, g, jsonify, render_template, request, session
+from flask import Flask, Response, g, jsonify, render_template, request, session, send_file
 from llm_engine import load_project_environment
-from public_demo import HOST as DEMO_HOST, OWNER_ENDPOINTS, install_demo_policy
-from desktop_worker import DesktopJob, DesktopQueue, DesktopUnavailable, OFFLINE
+from public_demo import HOST as DEMO_HOST, ORIGIN, install_demo_policy
+from desktop_worker import DesktopJob, DesktopQueue, DesktopUnavailable, InvalidPacket
 from ai_routes import ai
 from applicant_context import database, knowledge
 from compatibility import assess
@@ -34,7 +35,7 @@ from job_context import (
     MISSING_METADATA, REVIEWED_LETTER_FILE, DashboardResumeAnalyzer, UnreadableResume,
     job_skill_match, reviewed_letter_draft,
 )
-from user_storage import AccountStore, BrowserBusy, applicant_fingerprint, private_directory, read_json, write_json
+from user_storage import AccountStore, BrowserBusy, end_process, applicant_fingerprint, private_directory, read_json, write_json
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_PROFILE = {
@@ -251,7 +252,7 @@ class AgentRun:
 
     def _launch(self, mode, generation, profile=None, resume=None, desktop=None, token=None):
         if self.command is None and desktop is None:
-            raise RuntimeError("Browser automation requires private local mode.")
+            raise RuntimeError("A personal companion is required for remote automation.")
         with self.changed:
             if self.process is not None:
                 raise RuntimeError("The agent is already active.")
@@ -267,6 +268,7 @@ class AgentRun:
                 if desktop is not None:
                     snapshot = str(resume_path.relative_to(self.directory)) if resume else None
                     process = desktop.enqueue(self.directory.name, token, mode, generation, snapshot, profile)
+                    generation = process.generation
                 else:
                     worker_env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
                     worker_env.pop("LINKEDIN_AGENT_SECRET_KEY", None)
@@ -482,26 +484,7 @@ class AgentRun:
                         self._log("The latest run could not be saved locally.")
                     self._notify()
 
-    @staticmethod
-    def _end_process(process):
-        if process.poll() is not None:
-            return
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                capture_output=True, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW,
-            )
-        else:
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        if process.poll() is None:
-            process.kill()
-        process.wait(timeout=5)
+    _end_process = staticmethod(end_process)
 
     def stop(self):
         with self.changed:
@@ -540,6 +523,15 @@ class AgentRun:
             self.reader.join(timeout=13)
         return not self.active()
 
+    def snapshot(self, log_id=0):
+        with self.changed:
+            return {
+                "run_id": self.run_id, "status": self.status, "stats": self.stats.copy(),
+                "logs": [entry for entry in self.logs if entry["id"] > log_id],
+                "current_job": self.current_job.copy() if self.current_job else None,
+                "ai_activity": self.ai_activity,
+            }
+
     def stream(self, authorized, account_info):
         version, run_id, log_id = -1, -1, 0
         while True:
@@ -549,12 +541,7 @@ class AgentRun:
                     if self.run_id != run_id:
                         log_id = 0
                     version, run_id = self.version, self.run_id
-                    payload = {
-                        "run_id": run_id, "status": self.status, "stats": self.stats.copy(),
-                        "logs": [entry for entry in self.logs if entry["id"] > log_id],
-                        "current_job": self.current_job.copy() if self.current_job else None,
-                        "ai_activity": self.ai_activity,
-                    }
+                    payload = self.snapshot(log_id)
                     log_id = self.log_id
             if not authorized():
                 return
@@ -615,7 +602,6 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
     if public_demo:
         command = None
         desktop = DesktopQueue(auth)
-        owner_streams = BoundedSemaphore(2)
         install_demo_policy(app, auth)
     else:
         command = worker_command or [sys.executable, "-B", "-u", str(ROOT / "frontend_runner.py")]
@@ -649,9 +635,10 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
         return {"desktop": desktop, "token": session["login"]} if public_demo else {}
 
     def visible_account():
-        if public_demo and g.user["role"] != "owner":
-            return {"status": "disconnected", "applicant_confirmed": False}
-        return g.dashboard.account_info()
+        info = g.dashboard.account_info()
+        if public_demo:
+            info.update(desktop.status(session["login"]))
+        return info
 
     @app.before_request
     def check_local_request():
@@ -659,11 +646,9 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
             return jsonify(error="Open the dashboard to make changes."), 403
         if request.endpoint in {"static", "login", "register"} or not getattr(g, "user", None):
             return
-        if public_demo and request.endpoint in OWNER_ENDPOINTS and g.user["role"] != "owner":
-            return jsonify(error="Owner access required."), 403
         g.dashboard = user_dashboard(g.user["id"])
         if request.method in {"POST", "PUT", "DELETE"} and request.endpoint not in {
-                "assistant.screen", "assistant.test_connection"}:
+                "assistant.screen", "assistant.test_connection", "companion_sync"}:
             g.dashboard.lock.acquire()
             g.dashboard_lock = g.dashboard.lock
             if not auth.user(session.get("login")):
@@ -707,8 +692,7 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
 
     @app.get("/")
     def index():
-        return render_template("index.html", current_user=g.user,
-                               browser_access=not public_demo or g.user["role"] == "owner")
+        return render_template("index.html", current_user=g.user)
 
     @app.get("/api/settings")
     def get_settings():
@@ -813,12 +797,36 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
             app.logger.exception("Job compatibility check failed.")
             return jsonify(error="Job compatibility check failed. Try again."), 500
 
+    if public_demo:
+        @app.get("/api/desktop/download")
+        def companion_download():
+            # Explicit source allowlist. Never package settings, secrets or user data.
+            archive = BytesIO()
+            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
+                for module in ("companion", "frontend_runner", "user_storage", "applier", "browser_accounts",
+                               "applicant_context", "compatibility", "job_context", "searcher", "analyzer",
+                               "cover_letter", "question_analyzer", "screening_memory", "llm_engine", "retrieval_engine"):
+                    package.write(ROOT / (module + ".py"), module + ".py")
+                package.writestr("requirements.txt", "playwright>=1.46\nplaywright-stealth>=2\nrequests\n"
+                                                      "beautifulsoup4\nPyPDF2\npython-dotenv\n")
+            archive.seek(0)
+            return send_file(archive, as_attachment=True, download_name="JobAgentCompanion.zip")
+
+        @app.post("/api/desktop/sync")
+        def companion_sync():
+            if request.headers.get("Origin") != ORIGIN:
+                return jsonify(error="Invalid companion origin."), 403
+            try:
+                return jsonify(desktop.sync(g.user["id"], session["login"], request.headers.get("X-Companion-ID", ""),
+                                            request.get_json(silent=True)))
+            except InvalidPacket:
+                return jsonify(error="Invalid browser session or workflow."), 403
+            except ValueError:
+                return jsonify(error="The application changed. Reconnect and confirm your profile."), 409
+
     @app.get("/api/linkedin/status")
     def linkedin_status():
-        account = g.dashboard.account_info()
-        if public_demo:
-            account["desktop_online"] = desktop.online()
-        return jsonify(account=account)
+        return jsonify(account=visible_account())
 
     @app.post("/api/linkedin/<action>")
     def manage_linkedin(action):
@@ -832,25 +840,26 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
             ):
                 return jsonify(error="Save your applicant profile and verify the current LinkedIn account first."), 409
             dashboard.runs.refresh()
-            return jsonify(message="Applicant information confirmed.", account=dashboard.account_info())
+            return jsonify(message="Applicant information confirmed.", account=visible_account())
         if action not in {"connect", "switch", "disconnect"}:
             return jsonify(error="Unknown LinkedIn account action."), 404
-        if public_demo and action in {"connect", "switch"} and not desktop.online():
-            raise DesktopUnavailable(OFFLINE)
         if action == "connect":
             if dashboard.runs.active() or dashboard.accounts.current().get("identity"):
                 return jsonify(error="Close the active worker or use Switch to change accounts."), 409
         elif not dashboard.runs.close():
             return jsonify(error="The active worker is still closing. Try the account action again shortly."), 409
         try:
-            generation = dashboard.accounts.replace(reconnect=action != "disconnect")
-            if generation:
-                dashboard.runs.connect_account(generation, **desktop_transport())
+            if public_demo and action != "disconnect":
+                dashboard.runs.connect_account(None, **desktop_transport())
+            else:
+                generation = dashboard.accounts.replace(reconnect=action != "disconnect")
+                if generation:
+                    dashboard.runs.connect_account(generation)
         finally:
             dashboard.runs.refresh()
         if action == "disconnect":
-            return jsonify(message="LinkedIn account disconnected.", account=dashboard.account_info())
-        return jsonify(message="Sign in directly on LinkedIn in Chromium.", account=dashboard.account_info()), 202
+            return jsonify(message="LinkedIn account disconnected.", account=visible_account())
+        return jsonify(message="Sign in directly on LinkedIn in Chromium.", account=visible_account()), 202
 
     @app.post("/api/start")
     def start_agent():
@@ -893,17 +902,17 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
     def events():
         dashboard = g.dashboard
         token = session["login"]
-        def authorized():
-            user = auth.user(token)
-            return user is not None and (not public_demo or user["role"] == "owner")
-
-        if public_demo and not owner_streams.acquire(blocking=False):
-            return jsonify(error="Close another live dashboard tab to reconnect."), 429
-        response = Response(dashboard.runs.stream(authorized, dashboard.account_info),
-                            mimetype="text/event-stream")
         if public_demo:
-            response.call_on_close(owner_streams.release)
-        return response
+            # Short snapshots keep Waitress threads available to other accounts.
+            runs = dashboard.runs
+            with runs.changed:
+                same = (request.args.get("stream") == runs.stream_id
+                        and request.args.get("run", type=int) == runs.run_id)
+                snapshot = runs.snapshot(request.args.get("after", 0, type=int) if same else 0)
+                snapshot["account"] = visible_account()
+            return jsonify(snapshot)
+        return Response(dashboard.runs.stream(lambda: bool(auth.user(token)), dashboard.account_info),
+                        mimetype="text/event-stream")
 
     return app
 

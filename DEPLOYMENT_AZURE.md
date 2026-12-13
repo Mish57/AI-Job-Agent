@@ -10,7 +10,7 @@ Publish the tested branch from your workstation:
 git push origin cloud-deployment
 ```
 
-On the VM, use the Windows account that runs the existing production server. Stop the current Waitress process with Ctrl+C in its terminal, or stop its service if you manage it as a service. From inside the existing repository, run:
+On the VM, use the Windows account that runs the existing production server. Finish or cancel any active run. Stop the old interactive `desktop_worker.py` with Ctrl+C and disable any scheduled restart of that worker. Do not run the old worker alongside this release. Stop the current Waitress process with Ctrl+C in its terminal, or stop its service if you manage it as a service. From inside the existing repository, run:
 
 ```powershell
 Set-Location (git rev-parse --show-toplevel)
@@ -48,49 +48,44 @@ Expect **200**, **200** and **401** respectively. In a browser, use **Create an 
 - Registration and login require CSRF tokens. Public mutations check the request origin when supplied. Waitress trusts a single loopback proxy hop for HTTPS and the client IP. Flask validates the deployment hostname. Signed, host-only session cookies are Secure, HttpOnly and SameSite=Strict.
 - Passwords use scrypt. Each of login and registration has an independent five-minute allowance of five attempts per normalized email, ten per client IP and sixty across this Waitress process. Throttled requests receive HTTP 429 and a `Retry-After` header. Restarting the process clears the counters.
 - Public accounts and sessions use `%LOCALAPPDATA%\LinkedInJobAgentDemo\accounts\dashboard.sqlite3`. Applicant profiles, uploaded résumés, knowledge and answer memory are stored under the authenticated user's ID in the adjacent `users` directory. Keep this directory and the signing key across deployments.
-- Every website account starts as an Applicant, including accounts created before this upgrade. Applicants can open **Practice application questions**, try automatic filling from their own facts or answer memory, resolve unknown answers and confirm the synthetic review. The practice form runs in the applicant's dashboard.
-- An administrator can grant one website account the Owner role. This enables the Agent Dashboard, LinkedIn connection, applicant confirmation, Start/Stop, and Live activity. The public server verifies the role from SQLite on each privileged request. Live streams recheck session authorization. The private local dashboard still uses `frontend_server.py` and its separate `%LOCALAPPDATA%\LinkedInJobAgent\accounts` directory.
+- Applicants and the existing Owner use the same dashboard. Agent access requires a live login and a companion paired to that specific login. No role change is required. The optional VM-only administrative grant still has one slot and confers no access to other applicants' data. Changing it revokes that user's sessions.
+- The practice application, résumé analysis, knowledge base, answer memory, screening assistant, Gemini and career tools continue to work in a regular web browser without a companion. Private mode still uses `frontend_server.py` and the separate `%LOCALAPPDATA%\LinkedInJobAgent\accounts` directory.
 - Both modes use port 5000. Run the private dashboard on a separate machine while hosting this public service. To deliberately repurpose the VM for private use, first disable the public mapping and stop Waitress. See [private account setup](job-agent/LOCAL_ACCOUNTS.md).
 
-## Grant owner access on the VM
+## Set up a personal browser on each applicant's Windows PC
 
-Register the intended account on the public site first. In an **elevated PowerShell** on the VM, use the same Windows identity and project checkout as Waitress. From inside that checkout:
-
-```powershell
-Set-Location (Join-Path (git rev-parse --show-toplevel) 'job-agent')
-$ownerEmail = Read-Host 'Registered owner email'
-.\venv\Scripts\python.exe -B .\production_server.py grant-owner --email $ownerEmail
-```
-
-Enter the account's dashboard password at the hidden prompt. Granting or revoking the role invalidates that account's existing website sessions. Sign in again after granting access. To remove access, or before assigning a different owner, use the same elevated terminal:
+Use a private, non-shared OS account with Python 3.11 or later. No Azure desktop account or new inbound port is needed. In the signed-in dashboard, expand **Set up your personal browser** under LinkedIn and download **JobAgentCompanion.zip** to Downloads. Only run the package from your trusted HTTPS dashboard. In normal PowerShell on the applicant's PC, use a fresh directory for each installation.
 
 ```powershell
-.\venv\Scripts\python.exe -B .\production_server.py revoke-owner --email $ownerEmail
+$zip = Join-Path $HOME 'Downloads\JobAgentCompanion.zip'
+$client = Join-Path $env:LOCALAPPDATA 'JobAgentClient'
+Expand-Archive -LiteralPath $zip -DestinationPath $client
+Set-Location $client
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
+.\.venv\Scripts\python.exe -B .\companion.py
 ```
 
-## Run the owner dashboard and interactive worker
+On subsequent visits run just these commands on the same PC.
 
-1. Start Waitress using the production command below, or keep its existing service running. The public listener still binds to loopback port 5000.
+```powershell
+Set-Location (Join-Path $env:LOCALAPPDATA 'JobAgentClient')
+.\.venv\Scripts\python.exe -B .\companion.py
+```
 
-   ```powershell
-   Set-Location (Join-Path (git rev-parse --show-toplevel) 'job-agent')
-   .\venv\Scripts\python.exe -B .\production_server.py
-   ```
+1. Sign in to the website in the Chromium window opened by the companion. Keep that window and terminal open. Use this window for **Connect LinkedIn Account** and **Start Agent**. A separate login in a regular browser does not pair itself with this companion.
+2. Wait for **Personal browser online**. Save your profile and matching résumé. If the dashboard reports a busy browser, wait until the other workflow ends and try again. There is no automatic retry or background submission.
+3. Select **Connect LinkedIn Account**. If previously connected on Azure or another device, choose **Switch** to sign in locally. Complete LinkedIn sign-in and security checks yourself in the separate Chromium profile. Confirm the verified account and applicant information before starting. Only use workflows permitted by the platform.
+4. Monitor **Live activity** and use **Stop Agent** when needed. Answer unresolved questions and review and approve each submission yourself in Chromium. **Disconnect** clears the server binding and removes the local profile on the companion's next idle sync. Offline devices cannot be wiped remotely. Sign out to end the dashboard session. Closing the companion also stops its local child.
 
-2. Sign in through Azure Remote Desktop as the **same Windows user**. In a second, ordinary PowerShell in that interactive desktop, run:
+## Operation and isolation
 
-   ```powershell
-   Set-Location (Join-Path (git rev-parse --show-toplevel) 'job-agent')
-   .\venv\Scripts\python.exe -B .\desktop_worker.py
-   ```
+Waitress coordinates a single active connection or agent job using the existing SQLite queue. The new `companions` table is created automatically. Keep the existing database, secret key and Windows account. The queue authenticates the user, login, companion and job identifier on each exchange. Commands are limited to connection and agent runs. Other applicants see a busy indicator without account details. Companion heartbeat loss expires the lease after 15 seconds plus polling delay. Jobs have a four-hour limit. After a disconnect check the local browser and submission history before restarting.
 
-   Keep the RDP session connected during the workflow. The worker checks for an active Windows session and exits on disconnect. Restart it after reconnecting. Run only workflows permitted for your LinkedIn account and integration. The desktop worker uses standard visible Chromium. LinkedIn sign-in, security challenges and final application approval happen in that window.
+The companion uses outbound HTTPS to the existing hostname. It runs standard visible Playwright Chromium locally, without shared desktop access. LinkedIn credentials, cookies and browser files stay on the applicant's device under `%LOCALAPPDATA%\AIJobAgentCompanion\<user-id>`. Use separate Windows accounts on a shared machine. Local administrators can access local files. Keep previous VM profiles protected and do not distribute them. A new connection does not copy an old Chromium profile.
 
-3. Sign into the public dashboard as the Owner. Check **Desktop worker online**, save your profile and matching PDF, then choose **Connect LinkedIn Account**. Complete sign-in on the VM, wait for the verified identity, then confirm the applicant information. **Start Agent** begins the existing workflow. Inspect **Live activity**, handle unknown questions and review each application in RDP. Sign out or use **Stop Agent** to end the workflow.
-
-The public server and desktop worker exchange commands and events through local SQLite tables under the Windows user's protected profile. Keep the existing NTFS permissions restricted to that Windows identity, SYSTEM and trusted administrators. The worker takes one job at a time, checks the initiating session and owner role, and derives the browser profile from that user's ID. It accepts two commands, connect and run. Website visitors cannot provide an executable, browser URL, browser profile path or desktop input through the worker. There is no additional listening port or Funnel mapping.
-
-When Waitress disappears, its command lease expires after 12 seconds. Logout, session expiry or role revocation also terminates the active job. A restarted worker discards unfinished commands. The existing database gains role and worker tables in place. Existing applicant data and private-local Chromium profiles stay in their original locations. Perform the first owner connection interactively to establish the production owner's separate Chromium profile.
+On Start, the signed-in companion receives only its user's confirmed profile, expected account identity and validated résumé snapshot. Temporary résumé and reviewed-letter files are removed on normal exit. Account metadata, activity, job details and results reported by the companion go back to that user's dashboard. A user's device can misreport its own results. Do not treat these reports as independent identity or submission attestations. Real runs recheck the signed-in LinkedIn identity. No Gemini key is included in the download. Optional current-job enrichment in the runner requires authorized local job records on the applicant's PC (`LINKEDIN_AGENT_AUTHORIZED_JOB_DIR`). The companion does not copy the VM's job directory or AI database. Use the web dashboard for server-side Gemini and saved knowledge.
 
 ## First installation only
 

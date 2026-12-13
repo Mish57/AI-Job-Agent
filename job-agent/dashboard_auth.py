@@ -91,6 +91,12 @@ class AuthStore:
             return None
         return self.session_user(self._digest(token))
 
+    @staticmethod
+    def active_session(db, user_id, digest):
+        """Check the initiating login in the same transaction as a browser lease."""
+        return db.execute("SELECT 1 FROM web_sessions WHERE token_hash=? AND user_id=? AND expires_at>?",
+                          (digest, user_id, time.time())).fetchone() is not None
+
     def session_user(self, digest):
         with self.connect() as db:
             return db.execute(

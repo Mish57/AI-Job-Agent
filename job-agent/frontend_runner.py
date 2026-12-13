@@ -85,7 +85,7 @@ class DashboardApplier(AccountApplier):
             if self.standard_browser:
                 origin = urlsplit(modal.page.url)
                 if origin.scheme != "https" or origin.netloc not in PRIVATE_HOSTS:
-                    print("External application requires manual handling in Remote Desktop.")
+                    print("External application requires manual handling in your browser.")
                     return None
             try:
                 self._publish_job_context(jobs_page, modal)

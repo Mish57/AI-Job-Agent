@@ -1,5 +1,8 @@
 """Public registration, account isolation and HTTPS proxy tests."""
 import io
+import json
+import subprocess
+import zipfile
 import os
 import re
 import sys
@@ -18,7 +21,8 @@ from waitress import create_server
 from werkzeug.serving import make_server
 
 from frontend_server import DEFAULT_PROFILE, create_app
-from desktop_worker import DesktopQueue, DesktopUnavailable, serve_desktop
+from desktop_worker import DesktopQueue, DesktopUnavailable, InvalidPacket
+from companion import poll_once, session_transport
 from production_server import WAITRESS_OPTIONS, change_owner, create_account
 from public_demo import HOST, ORIGIN, LoginWindow
 
@@ -37,6 +41,7 @@ class PublicDeploymentTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.app = create_app(public_demo=True)
+        self.addCleanup(self.app.extensions["close_workers"])
         self.client = self.app.test_client()
         self.auth = self.app.extensions["dashboard_auth"]
         self.email = "applicant@example.invalid"
@@ -89,10 +94,13 @@ class PublicDeploymentTests(unittest.TestCase):
         self.assertEqual(local_form.headers["Referrer-Policy"], "no-referrer")
         h = self.login()
         for url in ("/api/start","/api/stop","/api/linkedin/connect","/api/linkedin/switch","/api/linkedin/disconnect",
-                    "/api/linkedin/confirm","/api/current-job/cover-letter"):
-            self.assertEqual(self.client.post(url,base_url=ORIGIN,headers=h,json={}).status_code,404)
-        for url in ("/api/events","/api/linkedin/status"):
-            self.assertEqual(self.client.get(url,base_url=ORIGIN).status_code,404)
+                    "/api/linkedin/confirm","/api/current-job/cover-letter","/api/desktop/sync"):
+            self.assertEqual(self.app.test_client().post(url,base_url=ORIGIN,headers=h,json={}).status_code,401)
+            self.assertEqual(self.client.post(url,base_url=ORIGIN,json={}).status_code,403)
+        for url in ("/api/events","/api/linkedin/status","/api/desktop/download"):
+            self.assertEqual(self.app.test_client().get(url,base_url=ORIGIN).status_code,401)
+            self.assertEqual(self.client.get(url,base_url=ORIGIN).status_code,200)
+        self.assertEqual(self.client.post("/api/linkedin/connect",base_url=ORIGIN,headers=h,json={}).status_code,503)
         dashboard = self.app.extensions["user_dashboard"](self.auth.authenticate(self.email,self.password))
         with self.assertRaises(RuntimeError):
             dashboard.runs.connect_account("synthetic")
@@ -130,23 +138,25 @@ class PublicDeploymentTests(unittest.TestCase):
             full_name="Another Applicant", email="owner@example.invalid", password=self.password,
             csrf_token=token, role="owner", user_id=uid))
         self.assertEqual(signup.status_code, 303)
-        self.assertEqual(form.get("/api/events", base_url=ORIGIN).status_code, 404)
+        self.assertEqual(form.get("/api/events", base_url=ORIGIN).status_code, 200)
         profile = dict(DEFAULT_PROFILE, first_name="Example", last_name="Applicant", email=self.email,
                        phone="0000000000", experience_level="fresher", role="owner", user_id=uid)
         self.assertEqual(self.client.put("/api/profile", headers=h, json=profile, base_url=ORIGIN).status_code, 200)
-        self.assertEqual(self.client.post("/api/start", json={"role":"owner"}, headers=h, base_url=ORIGIN).status_code, 404)
+        self.assertEqual(self.client.post("/api/start", json={"role":"owner"}, headers=h, base_url=ORIGIN).status_code, 409)
         self.auth.set_owner(uid, True)
         self.assertEqual(self.client.get("/api/settings", base_url=ORIGIN).status_code, 401)
-        self.assertEqual(self.client.get("/api/events", base_url=ORIGIN).status_code, 404)
-        self.login("owner")
+        self.assertEqual(self.client.get("/api/events", base_url=ORIGIN).status_code, 401)
+        self.login()
         self.assertEqual(self.client.get("/api/linkedin/status", base_url=ORIGIN).status_code, 200)
         other = self.auth.authenticate("owner@example.invalid", self.password)
         with self.assertRaises(ValueError):
             self.auth.set_owner(other, True)
-        self.assertEqual(form.get("/api/linkedin/status", base_url=ORIGIN).status_code, 404)
-        self.assertNotIn("generation", form.get("/api/settings", base_url=ORIGIN).json["account"])
+        self.assertEqual(form.get("/api/linkedin/status", base_url=ORIGIN).status_code, 200)
+        self.assertIsNone(form.get("/api/settings", base_url=ORIGIN).json["account"]["generation"])
+        with self.auth.connect() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM browser_owner WHERE user_id=?", (other,)).fetchone())
         self.auth.set_owner(uid, False)
-        self.assertEqual(self.client.get("/api/events", base_url=ORIGIN).status_code, 404)
+        self.assertEqual(self.client.get("/api/events", base_url=ORIGIN).status_code, 401)
         self.login()
 
     @unittest.skipUnless(os.name == "nt", "VM administration is Windows-only")
@@ -158,34 +168,74 @@ class PublicDeploymentTests(unittest.TestCase):
         with patch("ctypes.windll.shell32.IsUserAnAdmin", return_value=1), patch("sys.stdin.isatty", return_value=True):
             with patch("getpass.getpass", return_value="wrong password"), self.assertRaisesRegex(ValueError, "credentials"):
                 change_owner(self.app, self.email, True)
-            self.assertEqual(self.client.post("/api/start", base_url=ORIGIN, headers=h).status_code, 404)
+            self.assertEqual(self.client.post("/api/start", base_url=ORIGIN, headers=h).status_code, 400)
             with patch("getpass.getpass", return_value=self.password):
                 change_owner(self.app, self.email, True)
-            self.login("owner")
+            self.login()
             change_owner(self.app, self.email, False)
-            self.assertEqual(self.client.get("/api/events", base_url=ORIGIN).status_code, 404)
+            self.assertEqual(self.client.get("/api/events", base_url=ORIGIN).status_code, 401)
 
-    def test_owner_desktop_workflow(self):
+    def start_companion(self, client, headers, name):
+        root = self.auth.path.parent.parent / ("pc-" + name)
+        worker = self.app.test_client()
+        cookie = client.get_cookie("__Host-job_agent_demo", domain=HOST)
+        worker.set_cookie(cookie.key, cookie.value, domain=HOST)
+        ready = Event()
+        stop = Event()
+        errors = []
+        command = [sys.executable, "-B", "-u", str(Path(__file__).with_name("test_frontend.py")), "--worker"]
+
+        def sync(packet):
+            response = worker.post("/api/desktop/sync", base_url=ORIGIN, json=packet, headers=headers)
+            if response.status_code == 401:
+                raise ConnectionError
+            self.assertEqual(response.status_code, 200, response.text[:200])
+            return response.json
+
+        def serve():
+            try:
+                while not stop.is_set():
+                    poll_once(sync, root, command)
+                    ready.set()
+                    stop.wait(.1)
+            except ConnectionError:
+                return
+            except Exception as exc:
+                errors.append(exc)
+
+        service = Thread(target=serve, daemon=True)
+        service.start()
+        self.addCleanup(self.assertEqual, errors, [])
+        self.addCleanup(service.join, 10)
+        self.addCleanup(stop.set)
+        self.addCleanup(self.app.extensions["close_workers"])
+        self.assertTrue(ready.wait(5), errors)
+        return root
+
+    def test_two_applicants_desktop_workflow(self):
         from test_backend import write_demo_resume
         from test_frontend import PROFILE
         uid = self.auth.authenticate(self.email, self.password)
-        self.auth.set_owner(uid, True)
-        h = self.login("owner")
+        h = {**self.login(), "X-Companion-ID": "a"*64}
+        other = self.app.test_client()
+        form = other.get("/register", base_url=ORIGIN)
+        csrf = re.search(r'name="csrf_token" value="([^"]+)"', form.text)[1]
+        self.assertEqual(other.post("/register", base_url=ORIGIN, data=dict(
+            full_name="Alex Example", email="alex@example.invalid", password=self.password,
+            csrf_token=csrf, role="owner")).status_code, 303)
+        page = other.get("/", base_url=ORIGIN)
+        h2 = {**h, "X-CSRF-Token": re.search(r'name="csrf-token" content="([^"]+)"', page.text)[1],
+              "X-Companion-ID": "b"*64}
+        uid2 = self.auth.authenticate("alex@example.invalid", self.password)
+        with self.auth.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM browser_owner").fetchone()[0], 0)
         def post(path, **data):
             return self.client.post(path, base_url=ORIGIN, headers=h, json=data)
         self.assertEqual(post("/api/linkedin/connect").status_code, 503)
         queue = DesktopQueue(self.auth)
-        stop = Event()
-        command = [sys.executable, "-B", "-u", str(Path(__file__).with_name("test_frontend.py")), "--worker"]
-        service = Thread(target=serve_desktop, args=(queue, stop, lambda: True, command))
-        service.start()
-        self.addCleanup(service.join, 10)
-        self.addCleanup(stop.set)
-        self.addCleanup(self.app.extensions["close_workers"])
-        deadline = time.monotonic() + 5
-        while not queue.online() and time.monotonic() < deadline:
-            time.sleep(.05)
-        self.assertTrue(queue.online())
+        root = self.start_companion(self.client, h, "one")
+        root2 = self.start_companion(other, h2, "two")
+        (root2 / uid2 / "mock-linkedin.json").write_text(json.dumps({"identity":"alex","name":"Alex Example"}))
         self.assertEqual(post("/api/linkedin/connect").status_code, 202)
         self.assertEqual(post("/api/linkedin/connect").status_code, 409)
         dashboard = self.app.extensions["user_dashboard"](uid)
@@ -197,7 +247,9 @@ class PublicDeploymentTests(unittest.TestCase):
         info = self.client.get("/api/linkedin/status", base_url=ORIGIN).json["account"]
         self.assertTrue(info["desktop_online"])
         self.assertEqual(info["name"], "Demo Candidate")
-        self.assertTrue((dashboard.accounts.profile_path(info["generation"]) / "mock-session").is_file())
+        self.assertTrue((root / uid / "chromium" / info["generation"] / "mock-session").is_file())
+        self.assertFalse(dashboard.accounts.sessions.exists())
+        self.assertFalse((root2 / uid).exists())
         self.assertEqual(self.client.put("/api/profile", base_url=ORIGIN, headers=h, json={
             **PROFILE, "role":"Wait for review"}).status_code, 200)
         pdf = dashboard.settings.directory / "fixture.pdf"
@@ -209,45 +261,111 @@ class PublicDeploymentTests(unittest.TestCase):
         self.assertEqual(post("/api/linkedin/confirm", confirmed=True, generation=info["generation"]).status_code, 200)
         self.assertEqual(post("/api/start").status_code, 202)
         wait_for(lambda: run.status == "review_required")
-        with self.client.get("/api/events", base_url=ORIGIN, buffered=False) as stream:
-            self.assertIn(b"review_required", next(iter(stream.response)))
+        snapshot = self.client.get("/api/events", base_url=ORIGIN).json
+        self.assertEqual(snapshot["status"], "review_required")
+        self.assertIn("Fixture applicant: Demo", str(snapshot["logs"]))
+        second = other.get("/api/events?user_id=" + uid, base_url=ORIGIN).json
+        self.assertTrue(second["account"]["desktop_busy"])
+        self.assertNotIn("Demo", str(second))
+        self.assertEqual(second["stats"]["attempts"], 0)
+        self.assertIsNone(other.get("/api/settings", base_url=ORIGIN).json["resume"])
+        for path in ("/api/linkedin/connect", "/api/stop"):
+            self.assertEqual(other.post(path, json={"user_id":uid}, headers=h2, base_url=ORIGIN).status_code, 409)
+        action = {"id": run.process.ident, "result": 0, "events":[{"kind":"log", "text":"foreign"}]}
+        self.assertEqual(other.post("/api/desktop/sync", headers=h2, base_url=ORIGIN, json=action).json, {"stop":True})
+        self.assertEqual(self.client.post("/api/desktop/sync", headers={**h, "X-Companion-ID":"c"*64},
+                                          base_url=ORIGIN, json=action).status_code, 403)
+        self.assertTrue(run.active())
+        self.assertNotIn("foreign", str(run.logs))
         self.assertEqual(post("/api/stop").status_code, 202)
         wait_for(lambda: not run.active())
         self.assertEqual(run.status, "stopped")
         self.assertEqual(run.stats["submitted"], 0)
         self.assertEqual(post("/api/start").status_code, 202)
         wait_for(lambda: run.status == "review_required")
-        # Removing the VM-side grant stops a running child even without another dashboard request.
-        self.auth.set_owner(uid, False)
+        # Session expiry must stop even a blocked child and release the slot.
+        with self.auth.connect() as db:
+            db.execute("UPDATE web_sessions SET expires_at=0 WHERE user_id=?", (uid,))
         wait_for(lambda: not run.active())
-        self.assertEqual(self.client.get("/api/events", base_url=ORIGIN).status_code, 404)
+        self.assertEqual(self.client.get("/api/events", base_url=ORIGIN).status_code, 401)
         self.assertEqual(run.stats["submitted"], 0)
         with self.assertRaises(DesktopUnavailable):
             queue.enqueue(uid, "expired", "connect", info["generation"], None)
 
+        self.assertEqual(other.post("/api/linkedin/connect", base_url=ORIGIN, headers=h2, json={}).status_code, 202)
+        second_run = self.app.extensions["user_dashboard"](uid2).runs
+        with second_run.changed:
+            self.assertTrue(second_run.changed.wait_for(lambda: not second_run.active(), 15), list(second_run.logs))
+        second_info = other.get("/api/linkedin/status", base_url=ORIGIN).json["account"]
+        self.assertEqual(second_info["name"], "Alex Example")
+        self.assertNotEqual(second_info["generation"], info["generation"])
+        profile2 = root2 / uid2 / "chromium" / second_info["generation"]
+        self.assertEqual((profile2 / "mock-session").read_text(), "alex")
+        self.assertFalse((root / uid2).exists())
+        self.assertEqual(dashboard.accounts.current()["identity"], "demo-profile")
+        self.assertEqual(other.put("/api/profile", base_url=ORIGIN, headers=h2, json={
+            **PROFILE, "first_name":"Alex", "last_name":"Example", "email":"alex@example.invalid"}).status_code, 200)
+        from test_frontend import resume_with_text
+        alex = resume_with_text(pdf.read_bytes(), "Alex Example Python SQL")
+        self.assertEqual(other.post("/api/resume", base_url=ORIGIN, headers=h2,
+            data={"resume": (io.BytesIO(alex), "Alex Resume.pdf")}).status_code, 200)
+        for generation, status in ((info["generation"], 409), (second_info["generation"], 200)):
+            response = other.post("/api/linkedin/confirm", base_url=ORIGIN, headers=h2,
+                                  json={"confirmed":True, "generation":generation})
+            self.assertEqual(response.status_code, status)
+        self.assertEqual(other.post("/api/start", base_url=ORIGIN, headers=h2,
+                                    json={"user_id":uid,"resume":str(pdf)}).status_code, 202)
+        with second_run.changed:
+            self.assertTrue(second_run.changed.wait_for(lambda: not second_run.active(), 18), list(second_run.logs))
+        snapshot = other.get("/api/events", base_url=ORIGIN).json
+        self.assertEqual(snapshot["status"], "completed", snapshot["logs"])
+        self.assertEqual(snapshot["stats"]["submitted"], 1)
+        self.assertIn("Fixture applicant: Alex", str(snapshot["logs"]))
+        self.assertNotIn("Demo", str(snapshot["logs"]))
+        self.assertNotIn("Alex", str(run.logs))
+        self.assertEqual(run.stats["submitted"], 0)
+        self.assertEqual(other.post("/api/linkedin/disconnect", base_url=ORIGIN, headers=h2, json={}).status_code, 200)
+        for _ in range(40):
+            if not profile2.exists():
+                break
+            time.sleep(.1)
+        self.assertFalse(profile2.exists())
+
     def test_worker_rejects_mismatched_sessions_and_abandoned_commands(self):
         queue = DesktopQueue(self.auth)
-        owner = self.auth.authenticate(self.email, self.password)
-        self.auth.set_owner(owner, True)
-        applicant = self.auth.register("Other user", "other@example.invalid", self.password)
-        owner_token = self.auth.issue(owner)
-        applicant_token = self.auth.issue(applicant)
-        queue.heartbeat()
-        for uid, token in ((owner, applicant_token), (applicant, owner_token), (applicant, applicant_token)):
+        uid = self.auth.authenticate(self.email, self.password)
+        other = self.auth.register("Other user", "other@example.invalid", self.password)
+        token, token2 = self.auth.issue(uid), self.auth.issue(uid)
+        device = "d"*64
+        queue.sync(uid, token, device, {})
+        for account, login in ((other, token), (uid, token2)):
             with self.assertRaises(DesktopUnavailable):
-                queue.enqueue(uid, token, "connect", "a"*32, None)
-        job = queue.enqueue(owner, owner_token, "connect", "a"*32, None)
-        self.assertTrue(queue.authorized(queue.current()))
+                queue.enqueue(account, login, "connect", None, None)
+        job = queue.enqueue(uid, token, "connect", None, None)
+        self.assertNotIn("id", queue.sync(uid, token2, device, {}))
+        self.assertEqual(queue.sync(uid, token, device, {})["id"], job.ident)
+        for packet in ({}, {"id":job.ident, "command":"other"}, {"id":"forged"},
+                       {"id":job.ident, "events":[{"kind":"linkedin_verified","generation":"foreign"}]}):
+            with self.assertRaises(InvalidPacket):
+                queue.sync(uid, token, device, packet)
         with self.auth.connect() as db:
             db.execute("UPDATE desktop_jobs SET client_seen=0")
-        self.assertFalse(queue.authorized(queue.current()))
-        with patch("desktop_worker.run_job") as launch:
-            # A restarted worker discards the old command even if the session still exists.
-            serve_desktop(queue, Event(), desktop_active=lambda: False)
-            launch.assert_not_called()
+        self.assertEqual(queue.sync(uid, token, device, {"id":job.ident}), {"stop":True})
         self.assertEqual(list(job.lines()), [])
-        self.assertNotEqual(job.result, 0)
-        self.assertFalse(queue.online())
+        self.assertEqual(job.result, 1)
+        self.auth.revoke(token)
+        with self.assertRaises(InvalidPacket):
+            queue.sync(uid, token, device, {})
+
+    def test_companion_download_is_self_contained(self):
+        self.login()
+        response = self.client.get("/api/desktop/download", base_url=ORIGIN)
+        with zipfile.ZipFile(io.BytesIO(response.data)) as package, tempfile.TemporaryDirectory() as temp:
+            self.assertTrue(all(Path(name).name == name and (name.endswith(".py") or name == "requirements.txt")
+                                for name in package.namelist()))
+            self.assertNotIn("frontend_server.py", package.namelist())
+            package.extractall(temp)
+            subprocess.run([sys.executable, "-B", "-c", "import companion, frontend_runner"], cwd=temp, check=True)
 
     def test_applicant_tools(self):
         h = self.login()
@@ -291,7 +409,7 @@ class PublicDeploymentTests(unittest.TestCase):
         self.assertIsNone(settings["resume"])
         self.assertFalse(new_account.get("/api/knowledge-base", base_url=ORIGIN).json["facts"])
         self.assertEqual(new_account.get("/api/answer-memory", base_url=ORIGIN).json["answers"], [])
-        self.assertEqual(new_account.post("/api/start", base_url=ORIGIN).status_code, 404)
+        self.assertEqual(new_account.post("/api/start", base_url=ORIGIN).status_code, 403)
 
     def test_registration_validation_limits_and_login_availability(self):
         form = self.client.get("/register", base_url=ORIGIN)
@@ -377,6 +495,43 @@ class PublicDeploymentTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_companion_https_dashboard_and_logout(self):
+        server = make_server("127.0.0.1", 0, self.app, threaded=True, ssl_context="adhoc")
+        self.addCleanup(server.server_close)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        host = f"127.0.0.1:{server.server_port}"
+        origin = "https://" + host
+        self.app.config["TRUSTED_HOSTS"] = ["127.0.0.1"]
+        with (patch("public_demo.HOST", host), patch("public_demo.ORIGIN", origin),
+              patch("frontend_server.ORIGIN", origin), sync_playwright() as playwright):
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page(ignore_https_errors=True)
+                page.goto(origin + "/login")
+                page.get_by_label("Email address").fill(self.email)
+                page.get_by_label("Password", exact=True).fill(self.password)
+                page.get_by_role("button", name="Sign in").click()
+                expect(page).to_have_url(origin + "/")
+                sync = session_transport(page, origin)
+                self.assertIn("user_id", sync({}))
+                expect(page.locator("#linkedin-connect")).to_be_enabled()
+                page.locator("#linkedin-connect").click()
+                expect(page.locator("#linkedin-status")).to_have_text("Connecting")
+                packet = sync({})
+                self.assertEqual(packet["mode"], "connect")
+                self.assertNotIn("profile", packet)
+                sync({"id":packet["id"], "result":0, "events":[{"kind":"linkedin_verified",
+                      "generation":packet["generation"], "identity":"test-person", "name":"Test Person"}]})
+                expect(page.locator("#linkedin-name")).to_have_text("Test Person")
+                page.get_by_role("button", name="Sign out").click()
+                expect(page).to_have_url(origin + "/login")
+                page.wait_for_load_state("load")
+                with self.assertRaises(ConnectionError):
+                    sync({})
+            finally:
+                browser.close()
+
     def test_public_dashboard_synthetic_form(self):
         headers = self.login()
         knowledge = self.client.get("/api/knowledge-base", base_url=ORIGIN).json
@@ -406,8 +561,10 @@ class PublicDeploymentTests(unittest.TestCase):
                 page.route("**/*", local_request)
                 page.goto(ORIGIN)
                 expect(page.locator("#reuse-settings button")).to_be_enabled()
-                expect(page.locator("#start-agent")).to_be_hidden()
-                expect(page.locator("#linkedin-connect")).to_be_hidden()
+                expect(page.locator("#start-agent")).to_be_visible()
+                expect(page.locator("#start-agent")).to_be_disabled()
+                expect(page.locator("#linkedin-connect")).to_be_visible()
+                expect(page.locator("#linkedin-connect")).to_be_disabled()
                 page.locator("#local-demo summary").click()
                 page.locator("#demo-start").click()
                 expect(page.locator("#demo-form fieldset input")).to_have_value("Example City")
@@ -417,6 +574,7 @@ class PublicDeploymentTests(unittest.TestCase):
                 page.locator("#demo-form button[type=submit]").click()
                 expect(page.locator("#demo-review")).to_contain_text("Example City")
                 self.assertFalse(any(path.startswith("/api/linkedin/") or path in {
-                    "/api/start", "/api/events"} for path in paths))
+                    "/api/start", "/api/desktop/sync"} for path in paths))
+                self.assertIn("/api/events", paths)
             finally:
                 browser.close()
