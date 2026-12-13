@@ -38,3 +38,13 @@ Startup diagnostics appear in PowerShell. LinkedIn browser diagnostics appear in
 ```
 
 If the profile is locked, close the earlier companion and its browser windows. If device policy blocks startup, contact your administrator. Keep Windows security enabled.
+
+## Optional local Tor privacy mode
+
+For permitted browsing only, an applicant who already runs a trusted local Tor SOCKS service on `127.0.0.1:9050` can explicitly request its use for the LinkedIn browser:
+
+```powershell
+.\.venv\Scripts\python.exe -B .\companion.py --browser edge --tor
+```
+
+The dashboard connection remains unchanged. This option is local and applies to that companion invocation and its LinkedIn browser workers. It is off by default, does not start Tor, and does not enable IP rotation. If the local port is unavailable, browser work stops with a diagnostic instead of falling back to a direct connection. A listening port alone is not proof of Tor connectivity. Starting Tor Browser by itself is not sufficient to establish this configured service. Complete sign-in, security checks and application review manually; respect the platform's rules. Do not use this option to evade restrictions. Tor may be blocked and does not anonymize a signed-in account. If changing network modes, use a fresh sign-in rather than attempting to reuse a session from a different network.
