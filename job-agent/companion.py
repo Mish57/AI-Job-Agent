@@ -183,6 +183,7 @@ def main():
                          help="Save local Tor privacy preference for the LinkedIn browser.")
     network.add_argument("--no-tor", dest="tor", action="store_false",
                          help="Save direct browsing preference.")
+    parser.set_defaults(tor=None)
     args = parser.parse_args()
     root = private_directory(companion_root())
     with browser_lease(root / "companion.lock"), sync_playwright() as playwright:
