@@ -49,6 +49,22 @@ WAITRESS_OPTIONS = dict(
 )
 
 
+def configure_backend_network():
+    """Opt-in startup configuration for proxy-aware outbound backend clients."""
+    if os.environ.get("JOB_AGENT_BACKEND_TOR", "").strip().lower() not in {"1", "true", "yes", "on"}:
+        return False
+    from proxy_manager import ProxyManager
+    if not ProxyManager().is_tor():
+        raise RuntimeError("Backend Tor requested but the local SOCKS service did not verify as Tor. Check the service before starting.")
+    proxy = "socks5h://127.0.0.1:9050"
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        os.environ[key] = proxy
+        os.environ[key.lower()] = proxy
+    os.environ["NO_PROXY"] = os.environ["no_proxy"] = "localhost,127.0.0.1,::1"
+    print("Backend Tor verified; outbound proxy environment configured. Inbound HTTPS is unchanged.", flush=True)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action")
@@ -66,6 +82,7 @@ def main():
         if args.action:
             create_account(app, args.email, args.name)
             return
+        configure_backend_network()
         print(f"Job Agent dashboard for {ORIGIN} on 127.0.0.1:5000", flush=True)
         try:
             serve(app, **WAITRESS_OPTIONS)
