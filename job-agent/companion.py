@@ -163,7 +163,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", choices=("auto", *BROWSERS),
                         help="Save a preference on this computer. Use auto to reset automatic selection.")
+    parser.add_argument("--tor", action="store_true",
+                        help="Use an existing local Tor SOCKS proxy for the LinkedIn browser. No IP rotation.")
     args = parser.parse_args()
+    if args.tor:
+        os.environ["JOB_AGENT_TOR_PRIVACY"] = "1"
+        print("Tor privacy mode requested for the LinkedIn browser only. A local Tor service must be running.", flush=True)
+    else:
+        os.environ.pop("JOB_AGENT_TOR_PRIVACY", None)
     root = private_directory(companion_root())
     with browser_lease(root / "companion.lock"), sync_playwright() as playwright:
         browser = launch_browser(playwright, root, preference=args.browser)
