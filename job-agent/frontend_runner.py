@@ -6,13 +6,14 @@ import uuid
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from threading import Event, Thread
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Error as PlaywrightError
 
 from applier import JobApplier
 from applicant_context import database, knowledge
 from compatibility import assess
-from browser_accounts import DashboardApplier as AccountApplier, connect_account, verify_account
+from browser_accounts import PRIVATE_HOSTS, DashboardApplier as AccountApplier, connect_account, verify_account
 from job_context import (
     MISSING_METADATA, REVIEWED_LETTER_FILE, DashboardResumeAnalyzer, authorized_job,
     job_skill_match, reviewed_letter_draft, selected_job_id,
@@ -81,11 +82,16 @@ class DashboardApplier(AccountApplier):
     def _wait_for_apply_dialog(self, jobs_page, popups):
         modal = super()._wait_for_apply_dialog(jobs_page, popups)
         if modal is not None:
+            if self.standard_browser:
+                origin = urlsplit(modal.page.url)
+                if origin.scheme != "https" or origin.netloc not in PRIVATE_HOSTS:
+                    print("External application requires manual handling in your browser.")
+                    return None
             try:
                 self._publish_job_context(jobs_page, modal)
             except Exception:
                 self._job_event("job_context", message=MISSING_METADATA)
-                print("  Current job analysis: could not read authorized details. Continuing in Chromium.")
+                print("  Current job analysis: could not read authorized details. Continuing in your browser.")
         return modal
 
     def _publish_job_context(self, jobs_page, modal):
@@ -137,7 +143,7 @@ class DashboardApplier(AccountApplier):
                 try:
                     draft = reviewed_letter_draft(self.job_profile, job["company"], job["title"],
                                                   description, match["matching_skills"],state)
-                    letter_note = "Transfer becomes available when Chromium pauses at a verified cover letter field."
+                    letter_note = "Transfer becomes available when the browser pauses at a verified cover letter field."
                 except Exception:
                     letter_note = "A job-specific cover letter could not be generated."
         self.has_draft = bool(draft)
@@ -185,7 +191,7 @@ class DashboardApplier(AccountApplier):
                             and self._matches_letter_job(dialog, page)):
                         self.letter_target = field
                         self._job_event("job_letter", state="ready",
-                                        message="Review the draft before transferring it to the open Chromium application.")
+                                        message="Review the draft before transferring it to the open application.")
             except (PlaywrightError, ValueError):
                 pass
             return
@@ -198,7 +204,7 @@ class DashboardApplier(AccountApplier):
         field = self.letter_target
         self.letter_resolved = True
         state = "unavailable"
-        message = "The verified application or its empty cover letter field changed. Review it in Chromium."
+        message = "The verified application or its empty cover letter field changed. Review it in your browser."
         try:
             letter = approval.get("letter")
             if (isinstance(letter, str) and 0 < len(letter.strip()) <= 12000
@@ -207,7 +213,7 @@ class DashboardApplier(AccountApplier):
                     and not self.stop.is_set()
                     and self._fill_empty_field(field, letter)):
                 state = "filled"
-                message = "Reviewed cover letter filled. Continue reviewing the application in Chromium."
+                message = "Reviewed cover letter filled. Continue reviewing the application in your browser."
         except (PlaywrightError, ValueError):
             pass
         self._job_event("job_letter", state=state, message=message)
@@ -241,7 +247,7 @@ class DashboardApplier(AccountApplier):
             }""")
         except (PlaywrightError, ValueError):
             self.letter_monitor = None
-            self._job_event("job_letter", state="unavailable", message="The cover letter field is unavailable in Chromium.")
+            self._job_event("job_letter", state="unavailable", message="The cover letter field is unavailable in your browser.")
         try:
             return super()._wait_for_manual_review(modal, confirmation)
         finally:
@@ -253,9 +259,11 @@ class DashboardApplier(AccountApplier):
                     pass
 
 
-def run_agent(profile, resume_path, stop, publish, browser_profile, identity):
+def run_agent(profile, resume_path, stop, publish, browser_profile, identity, *, standard_browser=False):
     user_data = applicant_data(profile)
     applier = DashboardApplier(session_dir=browser_profile, stop=stop)
+    applier.standard_browser = standard_browser
+    applier.verified_browser = True
     try:
         applier._validate_resume(resume_path, user_data)
         if stop.is_set():
@@ -305,12 +313,13 @@ def run_agent(profile, resume_path, stop, publish, browser_profile, identity):
         applier.stop_session()
 
 
-def run_connection(browser_profile, generation, stop, publish):
+def run_connection(browser_profile, generation, stop, publish, *, standard_browser=False):
     applier = JobApplier(use_tor=False, session_dir=browser_profile)
+    applier.standard_browser = standard_browser
     try:
         account = connect_account(applier, stop)
         if account and not stop.is_set():
-            print("Closing the verified Chromium session to save it for future agent runs.")
+            print("Closing the verified browser session to save it for future agent runs.")
     finally:
         applier.stop_session()
     if stop.is_set():
@@ -328,6 +337,7 @@ def main():
         print(json.dumps({"kind": kind, **details}, ensure_ascii=False), file=wire, flush=True)
 
     request = json.loads(sys.stdin.readline())
+    browser_options = {"standard_browser": True} if sys.argv[1:] == ["--desktop"] else {}
     stop = Event()
     terminal = TerminalStream(publish)
 
@@ -348,11 +358,12 @@ def main():
                 if request["mode"] == "connect":
                     if account.get("identity"):
                         raise ValueError("This LinkedIn profile is already connected.")
-                    run_connection(browser_profile, generation, stop, publish)
+                    run_connection(browser_profile, generation, stop, publish, **browser_options)
                 else:
                     if request["mode"] != "agent" or not account.get("identity"):
                         raise ValueError("Connect a LinkedIn account before starting the agent.")
-                    run_agent(request["profile"], request["resume_path"], stop, publish, browser_profile, account["identity"])
+                    run_agent(request["profile"], request["resume_path"], stop, publish, browser_profile,
+                              account["identity"], **browser_options)
         except Exception as error:
             print(f"❌ Agent error: {error}")
             return 1

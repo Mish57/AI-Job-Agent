@@ -10,6 +10,9 @@ import re
 import unicodedata
 from urllib.parse import urlsplit
 
+from browser_selection import companion_root, launch_browser
+from proxy_manager import BROWSER_SOCKS, ProxyManager, flag
+
 APPLY_DIALOGS = (
     "dialog[open], [role='dialog'], [aria-modal='true'], "
     ".jobs-easy-apply-modal, .jobs-easy-apply-content, [data-test-modal], .artdeco-modal__content, "
@@ -45,6 +48,8 @@ VERIFIED_EXPERIENCE_PROFILE = {
 class JobApplier:
     def __init__(self, use_tor=False, session_dir=None):
         self.use_tor = use_tor
+        self.standard_browser = False
+        self.verified_browser = False
         self.session_dir = session_dir
         self.playwright = None
         self.browser_context = None
@@ -62,19 +67,26 @@ class JobApplier:
         session_dir = self.session_dir or os.path.join(script_dir, "data/browser_session")
         
         browser_args = ["--disable-blink-features=AutomationControlled"]
-        if self.use_tor:
-            browser_args.append("--proxy-server=socks5://127.0.0.1:9050")
 
-        self.browser_context = self.playwright.chromium.launch_persistent_context(
-            user_data_dir=session_dir,
-            headless=False,
+        options = {} if self.standard_browser else dict(
             args=browser_args,
             user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        )
+        if self.use_tor or flag("JOB_AGENT_TOR_PRIVACY"):
+            ProxyManager().require()
+            options["proxy"] = {"server": BROWSER_SOCKS}
+            print("Local Tor exit verified. The LinkedIn browser requires the local SOCKS proxy.", flush=True)
+        elif self.standard_browser:
+            print("LinkedIn browser using direct mode (normal system network).", flush=True)
+        self.browser_context = launch_browser(
+            self.playwright, companion_root() if self.standard_browser else session_dir,
+            profile=session_dir, verified=self.verified_browser, **options,
         )
         self.page = next((page for page in self.browser_context.pages if page.url == "about:blank"), None)
         if self.page is None:
             self.page = self.browser_context.new_page()
-        Stealth().apply_stealth_sync(self.page)
+        if not self.standard_browser:
+            Stealth().apply_stealth_sync(self.page)
         
         print("💡 TIP: Agar browser mein login nahi hai, toh abhi login kar lein.")
         print("⏳ 2 seconds wait - Abhi login kar sakte hain...")
@@ -178,7 +190,8 @@ class JobApplier:
                 self.page = next((page for page in self.browser_context.pages if page.url == job_url), None)
                 if self.page is None:
                     self.page = self.browser_context.new_page()
-                    Stealth().apply_stealth_sync(self.page)
+                    if not self.standard_browser:
+                        Stealth().apply_stealth_sync(self.page)
             self.page.goto(job_url, timeout=60000, wait_until="domcontentloaded")
         except Exception as e:
             print(f"📊 Status: FAILED (Navigation Error: {e})")
@@ -239,13 +252,13 @@ class JobApplier:
                         return self._wait_for_manual_review(modal, confirmation)
                     return False
 
-                if unresolved_experience or (
-                    not local_page and (submit.is_visible() or self._has_unanswered_fields(modal))
-                ):
+                if unresolved_experience or (not local_page and self._has_unanswered_fields(modal)):
                     return self._wait_for_manual_review(modal, confirmation)
 
-                # 1. Submit application (final step)
+                # Only file-based test fixtures can exercise the automated final click.
                 if submit.is_visible():
+                    if not local_page:
+                        return self._wait_for_manual_review(modal, confirmation)
                     submit.click(timeout=5000)
                     try:
                         submit.wait_for(state="hidden", timeout=8000)
@@ -312,7 +325,7 @@ class JobApplier:
         })""")
 
     def _wait_for_manual_review(self, modal, confirmation):
-        print("📊 Status: REVIEW REQUIRED (Review answers and submit or close the dialog in Chromium)", flush=True)
+        print("📊 Status: REVIEW REQUIRED (Review answers and submit or close the dialog in your browser)", flush=True)
         page = modal.page
         try:
             # Keep the browser open while the user moves between application steps.

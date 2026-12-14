@@ -11,6 +11,7 @@ from hmac import compare_digest
 from flask import g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import SecurityError
 from werkzeug.security import check_password_hash, generate_password_hash
+from public_demo import LoginWindow
 
 SESSION_SECONDS = 7 * 24 * 60 * 60
 SCHEMA = """
@@ -25,6 +26,10 @@ CREATE TABLE IF NOT EXISTS web_sessions (
     token_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS browser_owner (
+    slot INTEGER PRIMARY KEY CHECK(slot = 1),
+    user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE
 );
 """
 
@@ -84,13 +89,35 @@ class AuthStore:
     def user(self, token):
         if not isinstance(token, str) or not 1 <= len(token) <= 128:
             return None
+        return self.session_user(self._digest(token))
+
+    @staticmethod
+    def active_session(db, user_id, digest):
+        """Check the initiating login in the same transaction as a browser lease."""
+        return db.execute("SELECT 1 FROM web_sessions WHERE token_hash=? AND user_id=? AND expires_at>?",
+                          (digest, user_id, time.time())).fetchone() is not None
+
+    def session_user(self, digest):
         with self.connect() as db:
             return db.execute(
-                """SELECT u.id, u.full_name, u.email FROM users u
+                """SELECT u.id, u.full_name, u.email,
+                   CASE WHEN o.user_id IS NULL THEN 'applicant' ELSE 'owner' END AS role FROM users u
                    JOIN web_sessions s ON s.user_id = u.id
+                   LEFT JOIN browser_owner o ON o.user_id = u.id
                    WHERE s.token_hash = ? AND s.expires_at > ?""",
-                (self._digest(token), int(time.time())),
+                (digest, int(time.time())),
             ).fetchone()
+
+    def set_owner(self, user_id, grant):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if grant:
+                if db.execute("SELECT 1 FROM browser_owner WHERE user_id != ?", (user_id,)).fetchone():
+                    raise ValueError("Revoke the existing owner before assigning a different account.")
+                db.execute("INSERT OR IGNORE INTO browser_owner VALUES (1, ?)", (user_id,))
+            else:
+                db.execute("DELETE FROM browser_owner WHERE user_id = ?", (user_id,))
+            db.execute("DELETE FROM web_sessions WHERE user_id = ?", (user_id,))
 
     def revoke(self, token):
         with self.connect() as db:
@@ -102,6 +129,9 @@ class AuthStore:
 
 
 def install_auth(app, auth, stop_on_logout):
+    # A busy signup endpoint must not consume existing users' sign-in allowance.
+    auth_windows = {endpoint: LoginWindow() for endpoint in ("login", "register")} if app.config["PUBLIC_DEMO"] else {}
+
     @app.context_processor
     def auth_context():
         return {"csrf_token": csrf_token}
@@ -137,6 +167,13 @@ def install_auth(app, auth, stop_on_logout):
             return render_template("auth.html", register=register)
         full_name = " ".join(request.form.get("full_name", "").split())[:101]
         email = request.form.get("email", "").strip().casefold()
+        window = auth_windows.get(request.endpoint)
+        if window is not None:
+            retry = window.retry_after(request.remote_addr, email[:254])
+            if retry:
+                action = "registration" if register else "sign-in"
+                message = f"Too many {action} attempts. Try again in five minutes."
+                return render_template("auth.html", register=register, error=message), 429, {"Retry-After": str(retry)}
         password = request.form.get("password", "")
         try:
             if register:

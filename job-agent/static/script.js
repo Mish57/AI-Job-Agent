@@ -1,6 +1,7 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
+const desktopStatus = byId("desktop-status");
 const profileForm = byId("profile-form");
 const saveProfile = byId("save-profile");
 const domainTemplate = byId("domain-template");
@@ -148,9 +149,14 @@ async function request(path, method = "GET", body, signal) {
   if (response.status === 401) window.location.assign("/login");
   const payload = await response.json().catch(() => null);
   if (!response.ok || payload === null) {
-    throw new Error(payload?.error || "The local dashboard could not complete the request.");
+    throw new Error(payload?.error || "The dashboard could not complete the request.");
   }
   return payload;
+}
+
+function browserReady() {
+  return !desktopStatus || (connected && linkedAccount.desktop_online && !linkedAccount.desktop_busy &&
+    desktopStatus.dataset.torBlocked !== "true");
 }
 
 function renderControls() {
@@ -162,7 +168,7 @@ function renderControls() {
   chooseResume.disabled = !ready || uploading;
   chooseResume.textContent = uploading ? "Uploading…" : hasResume ? "Change PDF" : "Upload PDF";
   startAgent.disabled = !ready || !connected || !savedProfile || dirty || !resumeValid ||
-    !accountReady || active || controlBusy || accountBusy || saving || uploading;
+    !browserReady() || !accountReady || active || controlBusy || accountBusy || saving || uploading;
   stopAgent.disabled = !active || runStatus === "stopping" || controlBusy;
   agentStatus.dataset.state = runStatus;
   agentStatus.textContent = statusLabels[runStatus] || "Connecting";
@@ -473,7 +479,7 @@ function renderCurrentJob(next) {
   if (next?.letter_state !== previous?.letter_state && !changed) feedback("current-letter-feedback");
 
   const idleMessage = runStatus === "running"
-    ? "Waiting for the agent to select a job in Chromium."
+    ? "Waiting for the agent to select a job in your browser."
     : "Start the agent to view current job details, resume compatibility and a personalized cover letter.";
   byId("current-job-message").textContent = next ? next.message || "" : idleMessage;
   byId("current-job-message").hidden = next && !next.message;
@@ -513,7 +519,7 @@ function renderCurrentLetterControls() {
   const transfer = byId("transfer-letter");
   transfer.disabled = !editable || !connected || runStatus !== "review_required" ||
     state !== "ready" || !reviewed.checked || !draft.value.trim();
-  transfer.textContent = sending || state === "queued" ? "Transferring…" : "Fill Cover Letter in Chromium";
+  transfer.textContent = sending || state === "queued" ? "Transferring…" : "Fill Cover Letter in your browser";
 }
 
 byId("current-letter-draft").addEventListener("input", () => {
@@ -698,6 +704,12 @@ startAgent.addEventListener("click", () => {
 stopAgent.addEventListener("click", () => controlAgent("stop"));
 
 function updateLinkedIn(account) {
+  if (desktopStatus && typeof account.desktop_online === "boolean") {
+    desktopStatus.textContent = desktopStatus.dataset.torBlocked === "true"
+      ? "Tor is required. Check Network and Privacy Settings before connecting."
+      : account.desktop_busy ? "Browser busy. Wait for the current workflow to finish."
+      : account.desktop_online ? "Personal browser online." : "Open the companion and sign in there to use your browser.";
+  }
   if (account.stream_id === linkedAccount.stream_id && account.revision < linkedAccount.revision) {
     renderControls();
     return false;
@@ -716,7 +728,7 @@ function updateLinkedIn(account) {
 }
 
 function shouldPollAccount() {
-  return ready && (!connected || linkedAccount.status === "connecting" || linkedAccount.worker_busy || accountBusy);
+  return !desktopStatus && ready && (!connected || linkedAccount.status === "connecting" || linkedAccount.worker_busy || accountBusy);
 }
 
 function scheduleAccountPoll() {
@@ -745,14 +757,14 @@ function renderLinkedIn() {
   const status = byId("linkedin-status");
   status.dataset.state = linkedAccount.status;
   status.textContent = verified ? "Connected" : signingIn ? "Connecting" : "Disconnected";
-  byId("linkedin-name").textContent = verified ? linkedAccount.name || "Account verified in Chromium."
-    : "Sign in directly through Chromium.";
+  byId("linkedin-name").textContent = verified ? linkedAccount.name || "Account verified in your browser."
+    : "Sign in directly through your browser.";
   byId("linkedin-instructions").hidden = !signingIn;
   byId("linkedin-connect").hidden = verified || signingIn;
   byId("linkedin-switch").hidden = !verified;
   byId("linkedin-disconnect").hidden = !verified && !signingIn;
-  byId("linkedin-connect").disabled = !ready || accountBusy || linkedAccount.worker_busy || verified || signingIn;
-  byId("linkedin-switch").disabled = !ready || accountBusy || !verified;
+  byId("linkedin-connect").disabled = !browserReady() || !ready || accountBusy || linkedAccount.worker_busy || verified || signingIn;
+  byId("linkedin-switch").disabled = !browserReady() || !ready || accountBusy || !verified;
   byId("linkedin-disconnect").disabled = !ready || accountBusy || (!verified && !signingIn);
   byId("applicant-confirmation").hidden = !verified || linkedAccount.applicant_confirmed;
   applicantCheckbox.disabled = !savedProfile || dirty || saving || linkedAccount.worker_busy;
@@ -808,22 +820,25 @@ function appendLogs(entries) {
   if (follow) terminal.scrollTop = terminal.scrollHeight;
 }
 
-const events = new EventSource("/api/events");
-events.onopen = () => {
-  connected = true;
-  connection.textContent = "Live";
-  connection.dataset.connected = "true";
-  renderControls();
-};
-events.onerror = () => {
-  connected = false;
-  connection.textContent = "Reconnecting";
-  connection.dataset.connected = "false";
-  renderControls();
-};
-events.onmessage = ({ data }) => {
-  const snapshot = JSON.parse(data);
-  if (snapshot.run_id !== runId) {
+function connectAgentEvents() {
+  const events = new EventSource("/api/events");
+  events.onopen = () => {
+    connected = true;
+    connection.textContent = "Live";
+    connection.dataset.connected = "true";
+    renderControls();
+  };
+  events.onerror = () => {
+    connected = false;
+    connection.textContent = "Reconnecting";
+    connection.dataset.connected = "false";
+    renderControls();
+  };
+  events.onmessage = ({ data }) => applySnapshot(JSON.parse(data));
+}
+
+function applySnapshot(snapshot) {
+  if (snapshot.run_id !== runId || snapshot.account.stream_id !== linkedAccount.stream_id) {
     runId = snapshot.run_id;
     lastLogId = 0;
     logLines.replaceChildren();
@@ -835,6 +850,23 @@ events.onmessage = ({ data }) => {
   for (const [key, value] of Object.entries(snapshot.stats)) byId("stat-" + key).textContent = value;
   appendLogs(snapshot.logs);
   updateLinkedIn(snapshot.account);
-};
+}
 
+async function pollActivity() {
+  const query = new URLSearchParams({run: runId, after: lastLogId, stream: linkedAccount.stream_id || ""});
+  try {
+    const snapshot = await request("/api/events?" + query, "GET", undefined, AbortSignal.timeout(10000));
+    connected = true;
+    applySnapshot(snapshot);
+  } catch {
+    connected = false;
+    renderControls();
+  }
+  connection.textContent = connected ? "Live" : "Reconnecting";
+  connection.dataset.connected = String(connected);
+  setTimeout(pollActivity, connected ? 1200 : 3000);
+}
+
+if (desktopStatus) pollActivity();
+else connectAgentEvents();
 loadSettings();

@@ -4,7 +4,7 @@ import re
 import time
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
 from applier import JobApplier
 
@@ -76,14 +76,56 @@ def member_identity(url):
     return match[1].casefold() if match else None
 
 
+def _network_failure(error):
+    """Classify the navigation failure without showing URLs, headers or form data."""
+    message = str(error)
+    if any(code in message for code in ("ERR_SOCKS", "ERR_PROXY", "ERR_TUNNEL")):
+        return "Proxy connection failed. Check the selected network in Network and Privacy Settings."
+    if "ERR_NAME_NOT_RESOLVED" in message or "ERR_DNS" in message:
+        return "DNS lookup failed for LinkedIn. Check your network and DNS settings."
+    if "ERR_CERT" in message or "ERR_SSL" in message:
+        return "TLS certificate or secure connection failed. Check your clock and network. Keep certificate checks enabled."
+    if isinstance(error, PlaywrightTimeout) or "TIMED_OUT" in message:
+        return "LinkedIn page load timed out. Check your connection and try again later."
+    if "ERR_INTERNET_DISCONNECTED" in message:
+        return "The browser is offline. Reconnect to the network before signing in."
+    if "ERR_BLOCKED" in message:
+        return "Browser or network policy blocked navigation. Check with your administrator."
+    if "ERR_CONNECTION" in message or "ERR_NETWORK" in message:
+        return "The network connection to LinkedIn failed or was interrupted before verification."
+    if "has been closed" in message:
+        return "The browser closed before LinkedIn verification finished."
+    return "The browser could not finish loading LinkedIn. Check the browser window and your connection."
+
+
+def _response_failure(status):
+    if status == 401:
+        return "LinkedIn requires authentication. Sign in manually using the LinkedIn account controls."
+    if status == 407:
+        return "The network proxy requires authentication. Check your network configuration."
+    if status == 429:
+        return "LinkedIn rate limit reached. Stop and wait for LinkedIn to permit another attempt."
+    if status in (403, 451, 999):
+        return "Access denied. Check LinkedIn's instructions or contact support. Do not retry around this restriction."
+    if status >= 500:
+        return "LinkedIn or an upstream service is unavailable. Try again later."
+    if status >= 400:
+        return "LinkedIn did not accept the page request. Check the browser for instructions."
+    return None
+
+
 def _account_evidence(page, open_menu):
     page_url = page.url
     parts = urlsplit(page_url)
     if parts.scheme != "https" or parts.netloc not in PRIVATE_HOSTS:
-        return None, "Waiting for Chromium to reach LinkedIn."
+        return None, "Waiting for the browser to reach LinkedIn."
     path = parts.path.rstrip("/")
-    if re.match(r"^/(?:login|uas|checkpoint|authwall|challenge|start)(?:/|$)", path):
-        return None, "Waiting for manual sign-in or a LinkedIn security check."
+    if re.match(r"^/(?:checkpoint|challenge)(?:/|$)", path):
+        return None, "LinkedIn security check in progress. Complete it manually in the browser."
+    if re.match(r"^/(?:login|uas|authwall|start)(?:/|$)", path):
+        if page.locator("#error-for-username, #error-for-password, #login-error, input[aria-invalid=true]").filter(visible=True).count():
+            return None, "LinkedIn reported a sign-in problem. Review the form and follow LinkedIn's instructions."
+        return None, "LinkedIn sign-in page reached. Complete manual sign-in in the browser."
     if page.locator("input[type='password']").filter(visible=True).count():
         return None, "A sign-in form is still visible."
 
@@ -138,7 +180,7 @@ def _account_evidence(page, open_menu):
     names = {" ".join(text.split()) for text in names.filter(visible=True).all_text_contents() if text.strip()}
     name = next(iter(names)) if len(names) == 1 else None
     if page.url != page_url:
-        return None, "Chromium changed pages during verification. Checking the new page."
+        return None, "The browser changed pages during verification. Checking the new page."
     return {"identity": members.pop(), "name": name[:120] if name else None}, "Authenticated self-profile verified."
 
 
@@ -147,15 +189,17 @@ def inspect_account(page):
     return account
 
 
-def wait_for_account(applier, stop, timeout, page=None):
+def wait_for_account(applier, stop, timeout, page=None, navigation=None):
     deadline = time.monotonic() + timeout
     next_menu_open = {}
     last_message = None
     while not stop.is_set() and time.monotonic() < deadline:
+        if navigation and navigation.get("failure"):
+            raise RuntimeError(navigation["failure"])
         candidates = [page] if page is not None else applier.browser_context.pages
         pages = [candidate for candidate in candidates if not candidate.is_closed()]
         if not pages:
-            print("LinkedIn verification stopped because Chromium closed.")
+            print("LinkedIn verification stopped because the browser closed.")
             return None
         message = None
         for candidate in pages:
@@ -167,7 +211,7 @@ def wait_for_account(applier, stop, timeout, page=None):
             try:
                 account, message = _account_evidence(candidate, open_menu)
             except PlaywrightError:
-                message = "Waiting for Chromium to finish navigating or loading the account menu."
+                message = "Waiting for the browser to finish navigating or loading the account menu."
                 continue
             if account:
                 print(f"LinkedIn verification: {message}")
@@ -180,21 +224,49 @@ def wait_for_account(applier, stop, timeout, page=None):
         except PlaywrightError:
             continue
     if not stop.is_set():
-        print("LinkedIn verification timed out before a signed-in account could be identified.")
+        print("LinkedIn verification timed out. " + (last_message or "No verified account was found."))
     return None
+
+
+def _navigate(applier, stop, url, timeout, *, verify=False):
+    page = applier.page
+    navigation = {}
+
+    def main_document(request):
+        return (request.is_navigation_request() and request.frame == page.main_frame
+                and urlsplit(request.url).netloc in PRIVATE_HOSTS)
+
+    def response_received(response):
+        if main_document(response.request):
+            reason = _response_failure(response.status)
+            navigation["failure"] = f"LinkedIn HTTP {response.status}. {reason}" if reason else None
+
+    def request_failed(request):
+        if main_document(request) and request.failure != "net::ERR_ABORTED":
+            navigation["failure"] = _network_failure(request.failure)
+
+    page.on("response", response_received)
+    page.on("requestfailed", request_failed)
+    try:
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=30000 if verify else 60000)
+        except PlaywrightError as error:
+            raise RuntimeError(navigation.get("failure") or _network_failure(error)) from None
+        return wait_for_account(applier, stop, timeout, page=page if verify else None, navigation=navigation)
+    finally:
+        page.remove_listener("response", response_received)
+        page.remove_listener("requestfailed", request_failed)
 
 
 def connect_account(applier, stop, timeout=LOGIN_TIMEOUT_SECONDS):
     applier.start_session()
-    print(f"Sign in on LinkedIn in Chromium and complete any checks there. Verification will wait up to {timeout} seconds.")
-    applier.page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
-    return wait_for_account(applier, stop, timeout=timeout)
+    print(f"Sign in on LinkedIn in the browser window and complete any checks there. Verification will wait up to {timeout} seconds.")
+    return _navigate(applier, stop, LOGIN_URL, timeout)
 
 
 def verify_account(applier, stop, identity):
     applier.start_session()
-    applier.page.goto(FEED_URL, wait_until="domcontentloaded", timeout=30000)
-    account = wait_for_account(applier, stop, timeout=12, page=applier.page)
+    account = _navigate(applier, stop, FEED_URL, 12, verify=True)
     if account is not None and account["identity"] != identity:
         print("LinkedIn verification: The signed-in profile differs from the saved account.")
         return False
