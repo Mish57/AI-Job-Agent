@@ -10,7 +10,11 @@ For optional Tor, use **Set up Tor** in the app or the installation wizard. Afte
 
 Exit Job Agent before an upgrade or uninstall. Uninstall removes the app and shortcuts and leaves your private data in %LOCALAPPDATA%\AIJobAgentCompanion.
 
-## ZIP troubleshooting only
+## Recommended free Python launcher
+
+If the unsigned Windows installer is not approved by your device policy, use the supported Python source distribution where Python and scripts are authorized. Do not disable or override Windows security. Install Python 3.11 or later with the Python launcher and Tcl/Tk from python.org or your administrator. Download the companion ZIP from the dashboard, extract the entire archive into a fresh folder, and double-click **Start Job Agent.bat**. The launcher creates a private virtual environment and installs dependencies on the first run. On later visits, double-click the same file. Keep the console and companion open during use. The desktop interface retains browser and optional network controls. No custom URL protocol is registered by the ZIP; launch from the extracted folder. If your computer blocks scripts, Python or browser components, contact your administrator. The EXE is optional.
+
+## Manual ZIP troubleshooting
 
 Use a private Windows account and Python 3.11 or later. Close the old companion before upgrading. Extract the dashboard ZIP to a new folder and open PowerShell there. Keep the existing user data under %LOCALAPPDATA%\AIJobAgentCompanion.
 
