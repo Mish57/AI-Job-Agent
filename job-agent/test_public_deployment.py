@@ -396,13 +396,17 @@ class PublicDeploymentTests(unittest.TestCase):
         self.login()
         response = self.client.get("/api/desktop/download", base_url=ORIGIN)
         with zipfile.ZipFile(io.BytesIO(response.data)) as package, tempfile.TemporaryDirectory() as temp:
-            self.assertTrue(all(Path(name).name == name and (name.endswith(".py") or name in {"requirements.txt", "COMPANION.md"})
+            self.assertTrue(all(Path(name).name == name and (name.endswith(".py") or name in {"requirements.txt", "COMPANION.md", "Start Job Agent.bat"})
                                 for name in package.namelist()))
-            for name in ("proxy_manager.py", "browser_selection.py", "browser_accounts.py", "companion.py", "frontend_runner.py", "applier.py", "COMPANION.md"):
+            for name in ("proxy_manager.py", "browser_selection.py", "browser_accounts.py", "companion.py", "frontend_runner.py", "applier.py", "desktop_app.py", "Start Job Agent.bat", "COMPANION.md"):
                 self.assertEqual(package.read(name), Path(__file__).with_name(name).read_bytes())
             self.assertIn(b"--browser edge", package.read("COMPANION.md"))
             self.assertIn(b"playwright", package.read("requirements.txt"))
             self.assertIn(b"requests[socks]", package.read("requirements.txt"))
+            launcher = package.read("Start Job Agent.bat")
+            self.assertIn(b"-m pip install -r requirements.txt", launcher)
+            self.assertIn(b"-B desktop_app.py", launcher)
+            self.assertIn(b"Start Job Agent.bat", package.read("COMPANION.md"))
             self.assertNotIn("frontend_server.py", package.namelist())
             package.extractall(temp)
             subprocess.run([sys.executable, "-B", "-c", "import companion, frontend_runner"], cwd=temp, check=True)
@@ -418,6 +422,8 @@ class PublicDeploymentTests(unittest.TestCase):
                 html = self.client.get("/", base_url=ORIGIN).text
                 self.assertIn('href="jobagent://open"', html)
                 self.assertIn('href="/api/desktop/download"', html)
+                self.assertIn("Download Job Agent (ZIP)", html)
+                self.assertIn("Start Job Agent.bat", html)
                 self.assertNotIn("py -m venv", html)
                 self.assertEqual("/releases/download/companion-v1.0.0/JobAgentSetup.exe" in html,
                                  release == "companion-v1.0.0")
