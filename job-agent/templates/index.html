@@ -215,17 +215,16 @@
           <p id="linkedin-instructions" class="linkedin-instructions" hidden>Sign in and complete any security checks in your browser. Open LinkedIn Home to finish verification.</p>
           {% if config.PUBLIC_DEMO %}
           <p class="field-note" id="desktop-status" role="status">Checking your browser companion…</p>
-          <p class="field-note">Install Job Agent once on your Windows PC. Open it, then sign in through the browser window it launches.</p>
+          <p class="field-note">Windows: install approved Python 3.11 or later once, download and extract the companion ZIP, then double-click Start Job Agent.bat. Dependencies are installed automatically on first launch.</p>
           <div class="linkedin-actions">
+            <a class="button primary small" id="download-job-agent" href="/api/desktop/download" download>Download Job Agent (ZIP)</a>
             {% if installer_released %}
-            <a class="button primary small" id="download-job-agent" href="https://github.com/Mish57/AI-Job-Agent/releases/download/companion-v1.0.0/JobAgentSetup.exe">Download Job Agent</a>
-            {% else %}
-            <button class="button primary small" type="button" id="download-job-agent" disabled>Download Job Agent</button>
+            <a class="button secondary small" href="https://github.com/Mish57/AI-Job-Agent/releases/download/companion-v1.0.0/JobAgentSetup.exe">Optional Windows installer (unsigned)</a>
             {% endif %}
-            <a class="button secondary small" id="open-job-agent" href="jobagent://open">Open Job Agent</a>
+            <a class="button secondary small" id="open-job-agent" href="jobagent://open">Open installed EXE</a>
           </div>
-          <p class="field-note" id="companion-help" role="status" hidden>Nothing opened? {% if installer_released %}Download Job Agent, run JobAgentSetup.exe and open Job Agent from the Start menu.{% else %}The installer has not been published yet. Use the ZIP and follow COMPANION.md.{% endif %}</p>
-          <p class="field-note">{% if not installer_released %}Windows installer pending. {% endif %}<a href="/api/desktop/download" download>Companion ZIP for troubleshooting</a></p>
+          <p class="field-note" id="companion-help" role="status" hidden>The Open installed EXE link requires an approved installed Windows application. For the Python version, double-click Start Job Agent.bat in your extracted folder.</p>
+          <p class="field-note"><a href="https://www.python.org/downloads/windows/" target="_blank" rel="noopener noreferrer">Get Python for Windows</a>. Keep Windows security enabled and follow your computer's application policy.</p>
           {% endif %}
           <div class="linkedin-actions">
             <button type="button" class="button primary small" id="linkedin-connect" disabled>Connect LinkedIn Account</button>
