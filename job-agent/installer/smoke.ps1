@@ -68,3 +68,5 @@ foreach ($path in @($protocol,$desktop,$menu,"$install\JobAgentWorker.exe")) {
 }
 if ((Get-Content "$profile\marker") -ne 'fixture') { throw 'Uninstall modified profile.' }
 Write-Host 'Uninstall removed application and registration, preserving user data.'
+# The last native command was the intentional rejection test, which returns 1.
+exit 0

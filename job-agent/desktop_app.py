@@ -284,8 +284,18 @@ class Window:
             self.saved = values
         for control in self.controls:
             control.configure(state="disabled" if self.busy else "normal")
-        message = ("Direct connection" if not state["tor"] else "Verifying Tor…" if state["checking"]
-                   else "Tor exit verified" if state["verified"] else "Blocked. " + service_hint(state["service"]))
+        if not state["tor"]:
+            message = "Direct connection"
+        elif state["checking"]:
+            message = "Verifying Tor…"
+        elif state["verified"]:
+            message = "Tor exit verified"
+        elif state["service"].startswith(("not installed", "not registered")):
+            message = ("Blocked. Allow automatic startup and save, or start your own Tor service."
+                       if self.local.archive.exists() and not state["autostart"]
+                       else "Blocked. Choose Set up Tor or check your local Tor installation.")
+        else:
+            message = "Blocked. " + service_hint(state["service"]).replace("--setup-tor", "Set up Tor")
         self.network.set(message)
         self.log(self.status.get() + " · " + message)
 

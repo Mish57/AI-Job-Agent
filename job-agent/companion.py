@@ -107,7 +107,7 @@ class OptionalTor:
                 return
         try:
             self.install()
-            print("Tor installed locally. Enable Tor and automatic startup in Network and Privacy Settings.")
+            print("Tor installed locally. Use --tor --tor-autostart to authorize startup for the next sign-in.")
             return True
         except (requests.RequestException, OSError, RuntimeError) as error:
             reason = str(error) if isinstance(error, RuntimeError) else type(error).__name__
