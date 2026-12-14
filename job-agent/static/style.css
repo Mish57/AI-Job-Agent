@@ -378,3 +378,14 @@ input::placeholder, textarea::placeholder { color: #706c66; }
 @media (max-width: 380px) {
   .dashboard .fields, .dashboard .memory-filters, .dashboard .stats-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Compact companion setup; all existing connection controls stay in place. */
+.companion-setup { margin: 10px 0 14px; border: 1px solid var(--line); border-radius: var(--control-radius); background: #f9f4ec; overflow: hidden; }
+.companion-setup > summary { display: flex; align-items: center; gap: 9px; padding: 11px 12px; list-style: none; color: var(--navy); font-weight: 600; }
+.companion-setup > summary .icon:last-child { margin-left: auto; width: 15px; transition: transform var(--speed); }
+.companion-setup[open] > summary { margin-bottom: 0; border-bottom: 1px solid var(--line); }
+.companion-setup[open] > summary .icon:last-child { transform: rotate(90deg); }
+.companion-setup-body { display: grid; gap: 10px; padding: 12px; }
+.companion-setup-body .field-note { margin: 0; }
+.companion-steps { margin: 0; padding-left: 21px; color: var(--ink); font-size: 13px; }
+.companion-steps li + li { margin-top: 4px; }
