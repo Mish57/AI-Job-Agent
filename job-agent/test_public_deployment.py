@@ -416,17 +416,19 @@ class PublicDeploymentTests(unittest.TestCase):
             self.assertIn("--setup-tor", cli.stdout)
 
     def test_installer_only_offered_after_release(self):
+        # The ZIP is now the sole visible distribution, even if the old EXE release is configured.
         self.login()
         for release in ("", "https://example.invalid", "companion-v1.0.0"):
             with patch.dict(os.environ, JOB_AGENT_COMPANION_RELEASE=release):
                 html = self.client.get("/", base_url=ORIGIN).text
-                self.assertIn('href="jobagent://open"', html)
+                self.assertIn('<details class="companion-setup" id="companion-setup">', html)
                 self.assertIn('href="/api/desktop/download"', html)
-                self.assertIn("Download Job Agent (ZIP)", html)
+                self.assertIn("Download companion ZIP", html)
                 self.assertIn("Start Job Agent.bat", html)
                 self.assertNotIn("py -m venv", html)
-                self.assertEqual("/releases/download/companion-v1.0.0/JobAgentSetup.exe" in html,
-                                 release == "companion-v1.0.0")
+                self.assertNotIn("jobagent://open", html)
+                self.assertNotIn("JobAgentSetup.exe", html)
+                self.assertNotIn("Optional Windows installer", html)
 
     def test_applicant_tools(self):
         h = self.login()
@@ -580,11 +582,13 @@ class PublicDeploymentTests(unittest.TestCase):
                 uid = sync({})["user_id"]
                 network.pair(self.auth.path.parent / "test-pc" / uid)
                 expect(page.locator("#network-settings")).to_be_hidden()
-                expect(page.locator("#open-job-agent")).to_have_attribute("href", "jobagent://open")
-                # Inspect the click without opening an installed protocol handler on the test PC.
-                page.locator("#open-job-agent").evaluate("a => a.addEventListener('click', e => e.preventDefault())")
-                page.locator("#open-job-agent").click()
-                expect(page.locator("#companion-help")).to_be_visible()
+                expect(page.locator("#open-job-agent")).to_have_count(0)
+                expect(page.locator("#download-job-agent")).to_be_hidden()
+                page.locator("#companion-setup summary").click()
+                expect(page.locator("#download-job-agent")).to_be_visible()
+                expect(page.locator("#download-job-agent")).to_have_attribute("href", "/api/desktop/download")
+                page.locator("#companion-setup summary").click()
+                expect(page.locator("#download-job-agent")).to_be_hidden()
                 expect(page.locator("#personal-network")).to_contain_text("Direct mode")
                 with patch("proxy_manager.service_status", return_value="not installed"):
                     network.handle({"action":"save", "tor":True, "autostart":False})
