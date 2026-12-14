@@ -1,8 +1,8 @@
 # Job Agent personal browser companion
 
-## Windows app
+## Optional legacy Windows installer (not offered in the dashboard)
 
-Once published, choose **Download Job Agent** from your dashboard and run **JobAgentSetup.exe**. Select optional Tor setup only if you want it. Open the shortcut or use **Open Job Agent** on the website. Sign in through the window that opens. Keep the app and this paired window open. Browser permissions or application control may require administrator assistance. Keep Windows security enabled.
+If your organization has explicitly approved the legacy unsigned Windows installer, it remains in GitHub Releases. The dashboard now offers the Python ZIP instead. Select optional Tor setup only if you want it. Open the shortcut or use **Open Job Agent** on the website. Sign in through the window that opens. Keep the app and this paired window open. Browser permissions or application control may require administrator assistance. Keep Windows security enabled.
 
 Automatic selection in the installed app tries the last successful browser, then installed Edge, Chrome and cached Playwright Chromium. Choose **Install Chromium** if needed. Change browser preference from the app, restart it and use **Switch** to change a connected browser. Diagnostics are available in the app until it exits.
 
