@@ -823,11 +823,12 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
             # Explicit source allowlist. Never package settings, secrets or user data.
             archive = BytesIO()
             with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
-                for module in ("companion", "browser_selection", "proxy_manager", "frontend_runner", "user_storage", "applier", "browser_accounts",
+                for module in ("desktop_app", "companion", "browser_selection", "proxy_manager", "frontend_runner", "user_storage", "applier", "browser_accounts",
                                "applicant_context", "compatibility", "job_context", "searcher", "analyzer",
                                "cover_letter", "question_analyzer", "screening_memory", "llm_engine", "retrieval_engine"):
                     package.write(ROOT / (module + ".py"), module + ".py")
                 package.write(ROOT / "COMPANION.md", "COMPANION.md")
+                package.write(ROOT / "Start Job Agent.bat", "Start Job Agent.bat")
                 package.writestr("requirements.txt", "playwright>=1.46\nplaywright-stealth>=2\nrequests[socks]\n"
                                                       "beautifulsoup4\nPyPDF2\npython-dotenv\n")
             archive.seek(0)
