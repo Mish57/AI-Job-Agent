@@ -411,6 +411,17 @@ class PublicDeploymentTests(unittest.TestCase):
             self.assertIn("--browser", cli.stdout)
             self.assertIn("--setup-tor", cli.stdout)
 
+    def test_installer_only_offered_after_release(self):
+        self.login()
+        for release in ("", "https://example.invalid", "companion-v1.0.0"):
+            with patch.dict(os.environ, JOB_AGENT_COMPANION_RELEASE=release):
+                html = self.client.get("/", base_url=ORIGIN).text
+                self.assertIn('href="jobagent://open"', html)
+                self.assertIn('href="/api/desktop/download"', html)
+                self.assertNotIn("py -m venv", html)
+                self.assertEqual("/releases/download/companion-v1.0.0/JobAgentSetup.exe" in html,
+                                 release == "companion-v1.0.0")
+
     def test_applicant_tools(self):
         h = self.login()
         def post(url,body):
@@ -562,10 +573,15 @@ class PublicDeploymentTests(unittest.TestCase):
                 sync = session_transport(page, origin, network)
                 uid = sync({})["user_id"]
                 network.pair(self.auth.path.parent / "test-pc" / uid)
+                expect(page.locator("#network-settings")).to_be_hidden()
+                expect(page.locator("#open-job-agent")).to_have_attribute("href", "jobagent://open")
+                # Inspect the click without opening an installed protocol handler on the test PC.
+                page.locator("#open-job-agent").evaluate("a => a.addEventListener('click', e => e.preventDefault())")
+                page.locator("#open-job-agent").click()
+                expect(page.locator("#companion-help")).to_be_visible()
                 expect(page.locator("#personal-network")).to_contain_text("Direct mode")
                 with patch("proxy_manager.service_status", return_value="not installed"):
-                    page.locator("#personal-tor").check()
-                    page.locator("#save-network").click()
+                    network.handle({"action":"save", "tor":True, "autostart":False})
                     expect(page.locator("#personal-network")).to_contain_text("Tor required")
                     expect(page.locator("#personal-network")).to_contain_text("Unverified")
                     self.assertTrue(network.health.enabled)
@@ -574,8 +590,7 @@ class PublicDeploymentTests(unittest.TestCase):
                 # between the dashboard check and the user's Connect request.
                 with (patch("proxy_manager.service_status", return_value="listening") as service,
                       patch("proxy_manager.ProxyManager.is_tor", return_value=True) as check):
-                    page.locator("#personal-autostart").check()
-                    page.locator("#save-network").click()
+                    network.handle({"action":"save", "tor":True, "autostart":True})
                     expect(page.locator("#personal-network")).to_contain_text("Tor exit verified")
                     expect(page.locator("#linkedin-connect")).to_be_enabled()
                     service.return_value = "access denied"
@@ -587,7 +602,7 @@ class PublicDeploymentTests(unittest.TestCase):
                     expect(page.locator("#log-lines")).to_contain_text("No direct connection was attempted")
                     expect(page.locator("#linkedin-status")).to_have_text("Disconnected")
                     service.return_value = "listening"
-                    page.locator("#verify-network").click()
+                    network.handle({"action":"verify"})
                     expect(page.locator("#personal-network")).to_contain_text("Tor exit verified")
                     page.locator("#linkedin-connect").click()
                     expect(page.locator("#linkedin-status")).to_have_text("Connecting")
@@ -598,9 +613,7 @@ class PublicDeploymentTests(unittest.TestCase):
                     sync({"id": packet["id"], "result": 1})
                     expect(page.locator("#log-lines")).to_contain_text("Tor exit verified")
                     expect(page.locator("#linkedin-status")).to_have_text("Disconnected")
-                    page.locator("#personal-autostart").uncheck()
-                    page.locator("#personal-tor").uncheck()
-                    page.locator("#save-network").click()
+                    network.handle({"action":"save", "tor":False, "autostart":False})
                     expect(page.locator("#personal-network")).to_contain_text("Direct mode")
                 self.assertFalse(network.health.enabled)
                 expect(page.locator("#linkedin-connect")).to_be_enabled()

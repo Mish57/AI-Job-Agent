@@ -1,0 +1,48 @@
+name: Windows companion
+on:
+  push:
+    branches: [one-click-companion]
+    paths:
+      - '.github/workflows/companion-windows.yml'
+      - 'job-agent/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: job-agent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.15'
+          architecture: x64
+      - name: Compile Windows x64 app, worker and installers
+        run: |
+          $compiler = Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $compiler)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE) { throw 'Compiler installation failed.' }
+          }
+          .\installer\build.ps1 -Compiler $compiler
+          & $compiler /Q /DAppVersion=0.9.9 /FJobAgentSetup-0.9.9 "/O$PWD\build" installer\setup.iss
+          if ($LASTEXITCODE) { throw 'Upgrade fixture failed.' }
+      - name: Install, upgrade, launch and uninstall
+        run: .\installer\smoke.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JobAgent-Windows-x64
+          path: |
+            job-agent/dist/JobAgentSetup.exe
+            job-agent/dist/JobAgentSetup.exe.sha256
+          if-no-files-found: error
+          retention-days: 7
