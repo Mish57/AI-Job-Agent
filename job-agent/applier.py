@@ -76,6 +76,8 @@ class JobApplier:
             ProxyManager().require()
             options["proxy"] = {"server": BROWSER_SOCKS}
             print("Local Tor exit verified. The LinkedIn browser requires the local SOCKS proxy.", flush=True)
+        elif self.standard_browser:
+            print("LinkedIn browser using direct mode (normal system network).", flush=True)
         self.browser_context = launch_browser(
             self.playwright, companion_root() if self.standard_browser else session_dir,
             profile=session_dir, verified=self.verified_browser, **options,

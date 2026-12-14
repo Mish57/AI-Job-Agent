@@ -71,6 +71,22 @@ def service_status(autostart=False):
         return state
 
 
+def service_hint(state):
+    if state == "not installed" or state.startswith("not registered"):
+        return "Use the companion --setup-tor option or ask your administrator to install the Tor service."
+    if "failed" in state or "mismatch" in state:
+        return f"Local Tor {state}."
+    if state == "access denied":
+        return "Windows denied service access. Ask your administrator to start the Tor service."
+    if state == "stopped":
+        return "Start the Tor service or authorize startup on this PC, then choose Verify Tor."
+    if state in ("starting", "running"):
+        return "Waiting for Tor to open the local SOCKS port on 127.0.0.1:9050."
+    if state == "listening":
+        return "The SOCKS port is open but the Tor Project check has not confirmed a Tor exit. Wait for startup and verify again."
+    return "Check the trusted local Tor service and its SOCKS listener on 127.0.0.1:9050."
+
+
 class ProxyManager:
     def __init__(self, tor_proxy=SOCKS):
         self.proxies = {"http": tor_proxy, "https": tor_proxy}
@@ -98,13 +114,14 @@ class ProxyManager:
 
     def require(self):
         if not self.is_tor():
-            raise RuntimeError("Tor verification failed. Check the local Tor service on 127.0.0.1:9050. "
+            raise RuntimeError(f"Tor verification failed. {service_hint(service_status())} "
                                "No direct connection was attempted.")
 
 
 class NetworkHealth:
     """Asynchronous status checks keep Waitress and companion heartbeats responsive."""
-    def __init__(self, enabled, autostart=False):
+    def __init__(self, enabled, autostart=False, local_start=None):
+        self.local_start = local_start
         self.enabled = enabled
         self.autostart = autostart
         self.lock = Lock()
@@ -117,6 +134,8 @@ class NetworkHealth:
         state, verified = "unknown", False
         try:
             state = service_status(start)
+            if start and self.local_start and state.startswith(("not installed", "not registered")):
+                state = self.local_start()
             if self.enabled and state == "listening":
                 verified = ProxyManager().is_tor()
         finally:
@@ -128,10 +147,15 @@ class NetworkHealth:
     def status(self, refresh=False):
         with self.lock:
             age = time.monotonic() - self.checked if self.checked is not None else float("inf")
-            if not self.checking and age >= (5 if refresh else 60 if self.verified else 15):
+            interval = 60 if self.verified else 15
+            if self.local_start and self.enabled and self.service in ("starting", "running"):
+                interval = 3
+            if not self.checking and (refresh or age >= interval):
                 self.checking = True
-                Thread(target=self._check, args=(self.enabled and self.autostart and self.checked is None,),
-                       daemon=True).start()
+                # An explicit idle verification may restart a service that has
+                # stopped. Passive checks during an authenticated run never do.
+                start = self.enabled and self.autostart and (self.checked is None or refresh)
+                Thread(target=self._check, args=(start,), daemon=True).start()
             return dict(tor=self.enabled, autostart=self.autostart, service=self.service,
                         verified=self.verified and age < 90, checking=self.checking)
 

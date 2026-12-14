@@ -223,7 +223,6 @@ class DesktopJob:
             db.execute("UPDATE desktop_jobs SET cancelled=1 WHERE id=?", (self.ident,))
 
     def lines(self):
-        cursor = 0
         next_renewal = 0
         while True:
             with self.queue.auth.connect() as db:
@@ -234,12 +233,13 @@ class DesktopJob:
                 job = db.execute("SELECT result FROM desktop_jobs WHERE id=?", (self.ident,)).fetchone()
                 if not job:
                     return
-                logs = db.execute("SELECT id,line FROM desktop_events WHERE job=? AND id>? ORDER BY id",
-                                  (self.ident, cursor)).fetchall()
+                # Consumed rows are deleted below. SQLite can reuse their IDs
+                # between heartbeats, so a high-water mark would drop new events.
+                logs = db.execute("SELECT id,line FROM desktop_events WHERE job=? ORDER BY id",
+                                  (self.ident,)).fetchall()
                 if logs:
                     db.execute("DELETE FROM desktop_events WHERE job=? AND id<=?", (self.ident, logs[-1]["id"]))
             for row in logs:
-                cursor = row["id"]
                 yield row["line"]
             if job["result"] is not None:
                 self.result = job["result"]

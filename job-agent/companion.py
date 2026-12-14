@@ -1,28 +1,191 @@
-"""Run on the applicant's computer. No listening port, remote input or desktop sharing."""
+"""Personal companion. Optional Tor listens on loopback only. No desktop sharing."""
 import argparse
 import base64
+import hashlib
+import io
 import json
 import os
-from pathlib import Path, PureWindowsPath
+from contextlib import closing
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from queue import Empty, Queue
 import re
 import secrets
 import subprocess
 import sys
+import tarfile
 import tempfile
-from threading import Thread
+from threading import Lock, Thread
 import time
 from urllib.parse import urldefrag
 
+import requests
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 from browser_selection import BROWSERS, BrowserLaunchError, companion_root, launch_browser
-from proxy_manager import NetworkHealth
+from proxy_manager import NetworkHealth, service_hint, service_status
 from user_storage import AccountStore, BrowserBusy, browser_lease, end_process, private_directory, read_json, write_json
 
 
 ORIGIN = "https://ai-job-agent-vm.tail89938f.ts.net"
 RUNNER = [sys.executable, "-B", "-u", str(Path(__file__).with_name("frontend_runner.py")), "--desktop"]
+
+
+# SHA-256 published in the Tor Project's sha256sums-signed-build.txt for this release.
+BUNDLE = "tor-expert-bundle-windows-x86_64-16.0.4.tar.gz"
+BUNDLE_URL = "https://dist.torproject.org/torbrowser/16.0.4/" + BUNDLE
+BUNDLE_HASH = "a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9"
+
+
+def child_environment():
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    for key in ("JOB_AGENT_DEMO_SECRET_KEY", "LINKEDIN_AGENT_SECRET_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        env.pop(key, None)
+    return env
+
+
+class OptionalTor:
+    """An opt-in, unprivileged local client for PCs without a Windows Tor service."""
+    def __init__(self, root):
+        self.root = root
+        self.archive = root / BUNDLE
+        self.process = None
+        self.temp = None
+        self.lock = Lock()
+        self.closed = False
+
+    @staticmethod
+    def verified(data):
+        return hashlib.sha256(data).hexdigest() == BUNDLE_HASH
+
+    def install(self):
+        # Also accept the exact official archive placed beside the companion offline.
+        local = Path(__file__).with_name(BUNDLE)
+        if local.is_file():
+            with local.open("rb") as archive:
+                data = archive.read(64 * 1024 * 1024)
+        else:
+            with requests.get(BUNDLE_URL, timeout=(10, 60), allow_redirects=False, stream=True) as response:
+                if response.status_code != 200:
+                    raise RuntimeError("Tor Project download unavailable.")
+                payload = bytearray()
+                for chunk in response.iter_content(1024 * 128):
+                    payload.extend(chunk)
+                    if len(payload) > 64 * 1024 * 1024:
+                        raise RuntimeError("Unexpected Tor archive size.")
+                data = bytes(payload)
+        if not self.verified(data):
+            raise RuntimeError("Tor archive checksum mismatch. Nothing was installed.")
+        pending = self.archive.with_suffix(".pending")
+        pending.write_bytes(data)
+        pending.replace(self.archive)
+
+    def offer(self, requested=False):
+        marker = self.root / "tor-setup-offered"
+        if os.name != "nt" or (not requested and (marker.exists() or self.archive.exists())):
+            return
+        state = service_status()
+        if not state.startswith(("not installed", "not registered")):
+            if requested:
+                print(f"Tor service status: {state}. No second copy installed.")
+            return
+        if not requested:
+            import ctypes
+            answer = ctypes.windll.user32.MessageBoxW(
+                None, "Install optional Tor for LinkedIn on this PC?\n\n"
+                "Yes downloads the Tor Project Windows x64 bundle over normal HTTPS and checks its checksum. "
+                "It runs only when you enable Tor and authorize startup. No administrator rights are needed.\n\n"
+                "Choose No to keep using the existing network. You can install later with --setup-tor.",
+                "Job Agent · Optional privacy setup", 0x124)
+            marker.touch()
+            if answer != 6:  # IDYES
+                return
+        try:
+            self.install()
+            print("Tor installed locally. Enable Tor and automatic startup in Network and Privacy Settings.")
+        except (requests.RequestException, OSError, RuntimeError) as error:
+            reason = str(error) if isinstance(error, RuntimeError) else type(error).__name__
+            print(f"Optional Tor setup failed ({reason}). See COMPANION.md for offline setup. "
+                  "Your network preference has not changed.")
+
+    def start(self):
+        # Called by NetworkHealth only after saved local startup authorization.
+        with self.lock:
+            if self.closed or not self.archive.is_file():
+                return "not installed"
+            if self.process and self.process.poll() is None:
+                return "starting"
+            state = service_status()
+            if not state.startswith(("not installed", "not registered")):
+                return state
+            try:
+                with self.archive.open("rb") as archive:
+                    data = archive.read(64 * 1024 * 1024)
+                if not self.verified(data):
+                    return "checksum mismatch. Run --setup-tor again"
+                if self.temp:
+                    self.temp.cleanup()
+                self.temp = tempfile.TemporaryDirectory(dir=self.root, prefix="tor-")
+                directory = Path(self.temp.name)
+                # Extract only the verified client and adjacent libraries. Never
+                # execute arbitrary PATH entries or accept commands from the dashboard.
+                with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as bundle:
+                    for member in bundle:
+                        path = PurePosixPath(member.name)
+                        if (member.isfile() and path.parent == PurePosixPath("tor")
+                                and re.fullmatch(r"tor\.exe|[a-zA-Z0-9_.+-]+\.dll", path.name, re.I)):
+                            (directory / path.name).write_bytes(bundle.extractfile(member).read())
+                config = directory / "torrc"
+                config.write_text("ClientOnly 1\nSocksPort 127.0.0.1:9050\nControlPort 0\n", encoding="ascii")
+                if not (directory / "tor.exe").is_file():
+                    return "startup failed. The expected Windows client is missing"
+                self.process = subprocess.Popen(
+                    [str(directory / "tor.exe"), "-f", str(config),
+                     "--DataDirectory", str(private_directory(self.root / "tor-data"))],
+                    cwd=directory, env=child_environment(), stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                return "starting"
+            except (OSError, tarfile.TarError):
+                return "startup failed. Check the local installation"
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            if self.process and self.process.poll() is None:
+                self.process.terminate()
+                self.process.wait(timeout=5)
+            if self.temp:
+                self.temp.cleanup()
+
+
+def tor_ready(job_id, health, sync):
+    """Keep the lease alive and honour Stop while a local client bootstraps."""
+    deadline = time.monotonic() + 75
+    previous = None
+    while True:
+        status = health.status(refresh=previous is None)
+        state = status["service"]
+        ready = status["verified"] and not status["checking"]
+        terminal = not status["checking"] and state not in ("starting", "running", "listening")
+        if ready:
+            message = "Tor exit verified. Opening LinkedIn through the local SOCKS5 proxy."
+        elif terminal or time.monotonic() >= deadline:
+            message = "Tor unavailable. " + service_hint(state) + " No direct connection was attempted."
+            sync({"id":job_id, "result":1, "events":[{"kind":"log", "text":message}]})
+            return False
+        elif status["checking"]:
+            message = ("Checking Tor and requesting startup if needed. Verifying the exit before opening LinkedIn."
+                       if health.autostart else "Checking the local Tor service and verifying the exit before opening LinkedIn.")
+        else:
+            message = "Waiting for Tor to finish starting and verify its exit."
+        events = [] if previous == message else [{"kind":"log", "text":message}]
+        if sync({"id":job_id, "events":events}).get("stop"):
+            sync({"id":job_id, "result":1})
+            return False
+        if ready:
+            return True
+        previous = message
+        time.sleep(1)
 
 
 def session_transport(page, origin=ORIGIN, network=None):
@@ -90,6 +253,8 @@ def prepare(job, directory, temporary):
 
 
 def run_job(job, directory, sync, command=RUNNER, health=None):
+    if health and health.enabled and not tor_ready(job["id"], health, sync):
+        return
     with tempfile.TemporaryDirectory(prefix="resume-", dir=directory) as temp:
         try:
             data = prepare(job, directory, Path(temp))
@@ -97,12 +262,10 @@ def run_job(job, directory, sync, command=RUNNER, health=None):
             sync({"id": job["id"], "result": 1, "events": [
                 {"kind": "log", "text": "Local profile unavailable. Use Switch to reconnect on this computer."}]})
             return
-        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        env = child_environment()
         if health is not None:
             # Pin this child to the paired account's setting even if the parent environment changes.
             env["JOB_AGENT_TOR_PRIVACY"] = "1" if health.enabled else "0"
-        for key in ("JOB_AGENT_DEMO_SECRET_KEY", "LINKEDIN_AGENT_SECRET_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
-            env.pop(key, None)
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                    text=True, encoding="utf-8", errors="replace", env=env,
                                    cwd=Path(__file__).resolve().parent, start_new_session=os.name != "nt")
@@ -210,7 +373,8 @@ def configure_network(root, choice=None, autostart=None):
 
 class PersonalNetwork:
     """Keep preferences and the optional IP result on the applicant's PC."""
-    def __init__(self, choice=None, autostart=None):
+    def __init__(self, choice=None, autostart=None, local_start=None):
+        self.local_start = local_start
         self.choice = choice
         self.autostart = autostart
         self.directory = None
@@ -232,7 +396,7 @@ class PersonalNetwork:
     def configure(self, choice, autostart):
         enabled = configure_network(self.directory, choice, autostart)
         startup = read_json(self.directory / "network-settings.json").get("autostart", False)
-        self.health = NetworkHealth(enabled, startup)
+        self.health = NetworkHealth(enabled, startup, self.local_start)
         self.health.status()
 
     def handle(self, command):
@@ -245,6 +409,7 @@ class PersonalNetwork:
             return {"error": "Stop your browser workflow before changing or testing the connection."}
         if action == "save" and all(type(command.get(k)) is bool for k in ("tor", "autostart")):
             self.configure(command["tor"], command["autostart"])
+            return self.health.status()
         elif action == "exit":
             return {"ip": self.health.exit_ip()}
         elif action != "verify":
@@ -262,12 +427,16 @@ def main():
     network.add_argument("--no-tor", dest="tor", action="store_false",
                          help="Save direct browsing preference.")
     parser.add_argument("--tor-autostart", action=argparse.BooleanOptionalAction, default=None,
-                        help="Save whether to start an installed Windows Tor service when Tor is enabled.")
+                        help="Authorize startup of the existing Tor service or optional companion client.")
+    parser.add_argument("--setup-tor", action="store_true",
+                        help="Install the optional verified Windows x64 Tor client, then open the dashboard.")
     parser.set_defaults(tor=None)
     args = parser.parse_args()
     root = private_directory(companion_root())
-    with browser_lease(root / "companion.lock"), sync_playwright() as playwright:
-        personal = PersonalNetwork(args.tor, args.tor_autostart)
+    with browser_lease(root / "companion.lock"), closing(OptionalTor(root)) as local, sync_playwright() as playwright:
+        if args.setup_tor or args.tor is not False:
+            local.offer(args.setup_tor)
+        personal = PersonalNetwork(args.tor, args.tor_autostart, local.start)
         print("The dashboard and companion pairing use normal HTTPS. Privacy settings apply to LinkedIn.")
         browser = launch_browser(playwright, root, preference=args.browser)
         try:

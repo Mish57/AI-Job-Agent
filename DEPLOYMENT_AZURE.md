@@ -85,6 +85,8 @@ Automatic selection tries bundled Chromium, Microsoft Edge and Google Chrome on 
 
 The preference is local to the Windows user. Each LinkedIn connection stays bound to its original browser until you choose **Switch** and sign in again. Existing Chromium profiles keep their original directory. New profiles use separate browser subdirectories. Browser startup messages appear in PowerShell and in **Live activity** for the LinkedIn worker. A failed launch never requires disabling security protections.
 
+For optional LinkedIn privacy on a Windows x64 PC, accept the first-launch Tor setup offer or run `./.venv/Scripts/python.exe -B ./companion.py --setup-tor` later. See [setup and offline installation](job-agent/COMPANION.md#optional-tor-for-linkedin). No Azure service or environment change is required. In the paired dashboard, select **Require Tor for LinkedIn** and the startup checkbox under **Network and Privacy Settings**, then **Save on this PC**. Wait for verification before connecting. Check **Live activity** for the result of the fresh verification at launch.
+
 1. Sign in to the website in the browser window opened by the companion. Keep that window and terminal open. Use this window for **Connect LinkedIn Account** and **Start Agent**. A separate login in a regular browser does not pair itself with this companion.
 2. Wait for **Personal browser online**. Save your profile and matching résumé. If the dashboard reports a busy browser, wait until the other workflow ends and try again. There is no automatic retry or background submission.
 3. Select **Connect LinkedIn Account**. If previously connected on Azure or another device, choose **Switch** to sign in locally. Complete LinkedIn sign-in and security checks yourself in the separate browser profile. Confirm the verified account and applicant information before starting. Only use workflows permitted by the platform.
@@ -153,7 +155,7 @@ Both settings default to off and work independently.
 
 This is scoped proxying. It makes no claim about unrelated processes, OS services, DNS outside those clients, extension traffic, browser background services, downloads or anonymity. Do not use Tor to evade platform rules. Manual sign-in, security challenges and final approval still apply. No circuit-change signals are used.
 
-### Install the Windows Tor client
+### Optional administrator-managed Windows Tor service
 
 Install only on hosts where Tor is desired. On a managed PC have the administrator provision the service. If a trusted local service is already available, skip installation. This example targets Windows x64 on a fresh host. Do not replace a pre-existing listener.
 
@@ -207,7 +209,7 @@ Only 127.0.0.1 should listen on port 9050. Do not forward it, open firewall rule
 
 For the companion use its own `.\.venv\Scripts\python.exe` instead. The check requires a positive verdict from [Tor Project Check](https://check.torproject.org/api/ip). The endpoint returns an IP along with the verdict. The app discards the IP unless requested. A check IP can differ from another destination's exit.
 
-The optional startup setting asks Windows Service Control Manager to start only the existing service named Tor when it is stopped and the port is unused. Windows manages process lifetime. The app never starts a second executable, requests elevation or stops a shared service. When ordinary users lack start permissions, an administrator can set `Set-Service -Name Tor -StartupType Automatic` and run `Start-Service -Name Tor` once. Do not run the companion or Waitress as administrator.
+The startup setting gives priority to a listening service, then the Windows service named Tor. Only the personal companion can launch the optional checksum-verified local client when no service is registered and startup is authorized. Closing the companion stops its own client. It never stops a shared service. When ordinary users lack service start permissions, an administrator can set `Set-Service -Name Tor -StartupType Automatic` and run `Start-Service -Name Tor` once. Do not run the companion or Waitress as administrator.
 
 ### Enable Azure Tor
 

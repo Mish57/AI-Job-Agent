@@ -22,7 +22,7 @@ from werkzeug.serving import make_server
 
 from frontend_server import DEFAULT_PROFILE, create_app
 from desktop_worker import DesktopQueue, DesktopUnavailable, InvalidPacket
-from companion import PersonalNetwork, poll_once, session_transport
+from companion import PersonalNetwork, poll_once, session_transport, tor_ready
 from browser_selection import launch_browser
 from production_server import WAITRESS_OPTIONS, change_owner, create_account
 from public_demo import HOST, ORIGIN, LoginWindow
@@ -398,7 +398,7 @@ class PublicDeploymentTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(response.data)) as package, tempfile.TemporaryDirectory() as temp:
             self.assertTrue(all(Path(name).name == name and (name.endswith(".py") or name in {"requirements.txt", "COMPANION.md"})
                                 for name in package.namelist()))
-            for name in ("proxy_manager.py", "browser_selection.py", "companion.py", "frontend_runner.py", "applier.py", "COMPANION.md"):
+            for name in ("proxy_manager.py", "browser_selection.py", "browser_accounts.py", "companion.py", "frontend_runner.py", "applier.py", "COMPANION.md"):
                 self.assertEqual(package.read(name), Path(__file__).with_name(name).read_bytes())
             self.assertIn(b"--browser edge", package.read("COMPANION.md"))
             self.assertIn(b"playwright", package.read("requirements.txt"))
@@ -409,6 +409,7 @@ class PublicDeploymentTests(unittest.TestCase):
             cli = subprocess.run([sys.executable, "-B", "companion.py", "--help"], cwd=temp,
                                  check=True, capture_output=True, text=True)
             self.assertIn("--browser", cli.stdout)
+            self.assertIn("--setup-tor", cli.stdout)
 
     def test_applicant_tools(self):
         h = self.login()
@@ -569,6 +570,35 @@ class PublicDeploymentTests(unittest.TestCase):
                     expect(page.locator("#personal-network")).to_contain_text("Unverified")
                     self.assertTrue(network.health.enabled)
                     expect(page.locator("#linkedin-connect")).to_be_disabled()
+                # Simulate a service becoming available and then disappearing
+                # between the dashboard check and the user's Connect request.
+                with (patch("proxy_manager.service_status", return_value="listening") as service,
+                      patch("proxy_manager.ProxyManager.is_tor", return_value=True) as check):
+                    page.locator("#personal-autostart").check()
+                    page.locator("#save-network").click()
+                    expect(page.locator("#personal-network")).to_contain_text("Tor exit verified")
+                    expect(page.locator("#linkedin-connect")).to_be_enabled()
+                    service.return_value = "access denied"
+                    page.locator("#linkedin-connect").click()
+                    expect(page.locator("#linkedin-status")).to_have_text("Connecting")
+                    with patch("companion.prepare", side_effect=AssertionError("Unverified launch")):
+                        poll_once(sync, self.auth.path.parent / "test-pc", network=network)
+                    service.assert_called_with(True)
+                    expect(page.locator("#log-lines")).to_contain_text("No direct connection was attempted")
+                    expect(page.locator("#linkedin-status")).to_have_text("Disconnected")
+                    service.return_value = "listening"
+                    page.locator("#verify-network").click()
+                    expect(page.locator("#personal-network")).to_contain_text("Tor exit verified")
+                    page.locator("#linkedin-connect").click()
+                    expect(page.locator("#linkedin-status")).to_have_text("Connecting")
+                    packet = sync({})
+                    check.reset_mock()
+                    self.assertTrue(tor_ready(packet["id"], network.health, sync))
+                    check.assert_called_once()
+                    sync({"id": packet["id"], "result": 1})
+                    expect(page.locator("#log-lines")).to_contain_text("Tor exit verified")
+                    expect(page.locator("#linkedin-status")).to_have_text("Disconnected")
+                    page.locator("#personal-autostart").uncheck()
                     page.locator("#personal-tor").uncheck()
                     page.locator("#save-network").click()
                     expect(page.locator("#personal-network")).to_contain_text("Direct mode")

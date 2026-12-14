@@ -41,19 +41,25 @@ If the profile is locked, close the earlier companion and its browser windows. I
 
 ## Optional Tor for LinkedIn
 
-Use Tor only for permitted traffic. It does not make a signed-in account anonymous. Never use it to get around service restrictions, challenges or rate limits. There is no circuit rotation command. Network paths can still change naturally.
+On Windows x64 the first launch offers optional Tor setup if there is no local service. Choose **Yes** once to download the [Tor Project Expert Bundle](https://download.torproject.org/tor/) over normal HTTPS. The companion checks the [published SHA-256](https://dist.torproject.org/torbrowser/16.0.4/sha256sums-signed-build.txt) before saving the archive and before each start. There is no administrator prompt or system installation. Choose **No** to skip. An existing service or listener takes priority.
 
-1. Have your Windows administrator install a trusted Tor client service with SOCKS on 127.0.0.1 port 9050 only, on this PC. See [Windows setup in the deployment guide](https://github.com/Mish57/AI-Job-Agent/blob/cloud-deployment/DEPLOYMENT_AZURE.md#install-the-windows-tor-client). Tor Browser alone is insufficient. Never expose SOCKS or a control port through Funnel or a firewall.
-2. Start the companion normally and sign in. Under **Network and Privacy Settings**, select **Require Tor for LinkedIn** and optionally **Start the installed Windows Tor service when needed**. Click **Save on this PC**. The dashboard and its HTTPS pairing channel continue to use the normal network. Only LinkedIn browser traffic uses this setting. The server has its own configuration.
-3. Wait for a verified exit. The check goes through the local SOCKS proxy to the Tor Project. **Show Tor exit IP** requests the check IP on demand. Other sites may see different exits. If verification fails, check the service and choose **Verify Tor** after it has started. Requests are blocked while unavailable. Never disable Windows security to enable startup.
-4. Changing network modes requires **Switch LinkedIn Account** and manual sign-in again. Stop any active run before changing settings. The app never moves an authenticated profile between networks.
+1. Sign in to the dashboard window opened by the companion. In **Network and Privacy Settings** select **Require Tor for LinkedIn** and authorize automatic startup if needed. The existing startup checkbox also covers the optional local client. Select **Save on this PC**. The preference persists for this account on this Windows PC.
+2. Wait for the Tor exit to verify. Choose **Connect LinkedIn Account**. For an existing connection after a network change, choose **Switch LinkedIn Account** instead. The companion rechecks the local service and Tor exit before opening the browser. **Live activity** shows progress and errors.
+3. Complete normal LinkedIn login and any security checks in the browser. Confirm the applicant information. The agent uses the same browser, profile and network mode. Review and approve each application yourself.
+4. To return to direct browsing, stop the workflow, clear the Tor and startup boxes, save and reconnect. No setting changes are accepted during a workflow.
 
-The following commands are optional. Use one for the next account you sign into, then launch normally without flags. Preferences are stored per account in the companion's local user directory. To disable Tor, clear both boxes and save, or run the final command.
+Run the usual companion command on subsequent visits. To install later or retry a failed download, use the first command below. The other commands explicitly set the preference for the next signed-in account.
 
 ```powershell
-.\.venv\Scripts\python.exe -B .\companion.py --tor
+.\.venv\Scripts\python.exe -B .\companion.py --setup-tor
 .\.venv\Scripts\python.exe -B .\companion.py --tor --tor-autostart
 .\.venv\Scripts\python.exe -B .\companion.py --no-tor --no-tor-autostart
 ```
 
-The app can request startup of the existing Windows service named Tor. It cannot install it, elevate itself, stop a shared service or launch a supplied executable. If service access is denied, ask the administrator to start it. Closing the companion stops its browser worker and leaves the Windows service alone.
+If the download fails, place the official unmodified [Windows x64 archive](https://dist.torproject.org/torbrowser/16.0.4/tor-expert-bundle-windows-x86_64-16.0.4.tar.gz) beside companion.py with its original filename, tor-expert-bundle-windows-x86_64-16.0.4.tar.gz, then run with --setup-tor. A different version or checksum is rejected. Use an updated companion or an administrator-maintained service when the pinned release is retired. Never disable security software to make it run.
+
+The optional client runs only with authorization and binds SOCKS to 127.0.0.1 port 9050 with no control port. Closing the companion stops only the client it launched. An existing Windows service named Tor is managed by Windows. If Windows denies startup, ask your administrator to start the service. Use **Verify Tor** after it is running. A listening port alone does not pass the Tor check.
+
+The dashboard and pairing use normal HTTPS. Only the separate LinkedIn browser uses this preference. A failed Tor check blocks protected work without retrying directly. DNS, TLS or proxy errors point to the connection. A security challenge requires manual action. If access is denied or rate-limited, stop and follow LinkedIn's instructions. A reachable sign-in page alone does not verify an account. The agent still requires a unique signed-in profile before it can start.
+
+Tor does not conceal an authenticated identity. The companion does not rotate circuits or override restrictions. The Tor network itself may use different exits. Use only workflows allowed by the service.
