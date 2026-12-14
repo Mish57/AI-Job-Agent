@@ -4,26 +4,23 @@ The public dashboard is at **https://ai-job-agent-vm.tail89938f.ts.net**. Tailsc
 
 ## Upgrade the running deployment
 
-Publish the tested branch from your workstation:
+The new installer is an independent Windows build. Keep the current deployment running while testing the development branch. Follow [Windows build, verification and publication](WINDOWS_COMPANION.md) before enabling the download. The link is disabled until the administrator opts into the published version. The troubleshooting ZIP remains available.
 
-```powershell
-git push origin cloud-deployment
-```
-
-On the VM, use the Windows account that runs the existing production server. Finish or cancel any active run. Stop the old interactive `desktop_worker.py` with Ctrl+C and disable any scheduled restart of that worker. Do not run the old worker alongside this release. Stop the current Waitress process with Ctrl+C in its terminal, or stop its service if you manage it as a service. From inside the existing repository, run:
+After merging the reviewed branch and verifying the public release asset, finish or cancel active runs and stop the current Waitress process with Ctrl+C. Use the existing Windows account and production checkout.
 
 ```powershell
 Set-Location (git rev-parse --show-toplevel)
 git switch cloud-deployment
+if ($LASTEXITCODE) { throw 'Branch switch failed.' }
 git pull --ff-only origin cloud-deployment
-if ($LASTEXITCODE -ne 0) { throw 'Deployment branch update failed.' }
+if ($LASTEXITCODE) { throw 'Deployment branch update failed.' }
 Set-Location .\job-agent
-.\venv\Scripts\python.exe -m pip install -r requirements.txt
-if ($LASTEXITCODE) { throw 'Dependency installation failed.' }
+$env:JOB_AGENT_COMPANION_RELEASE = 'companion-v1.0.0'
+[Environment]::SetEnvironmentVariable('JOB_AGENT_COMPANION_RELEASE', $env:JOB_AGENT_COMPANION_RELEASE, 'User')
 .\venv\Scripts\python.exe -B .\production_server.py
 ```
 
-For a service-managed installation, restart the existing service in place of the final command. This upgrade uses the existing virtual environment, SQLite files, cookie name and production signing key. Keep the existing Funnel mapping and Gemini configuration. The public server uses the historical `JOB_AGENT_DEMO_SECRET_KEY` setting and the same Windows user profile so existing sign-ins and saved applicant workspaces continue to resolve.
+For service-managed Waitress, set the same non-secret release variable in its existing service environment or job-agent/.env and restart the service instead of starting a second server. Set the release variable to an empty string in the same environment and restart to hide the download. Keep the existing virtual environment, SQLite files, Windows user profile, signing key, Gemini settings and Funnel mapping. No VM browser worker, Tor installation, installer compiler or new Python dependencies are required for this update.
 
 ## Verify the deployment
 
@@ -56,41 +53,12 @@ Expect **200**, **200** and **401** respectively. In a browser, use **Create an 
 
 ## Set up a personal browser on each applicant's Windows PC
 
-Use a private, non-shared OS account with Python 3.11 or later. No Azure desktop account or new inbound port is needed. In the signed-in dashboard, expand **Set up your personal browser** under LinkedIn and download **JobAgentCompanion.zip** to Downloads. Only run the package from your trusted HTTPS dashboard. In normal PowerShell on the applicant's PC, use a fresh directory for each installation.
-
-```powershell
-$zip = Join-Path $HOME 'Downloads\JobAgentCompanion.zip'
-$client = Join-Path $env:LOCALAPPDATA 'JobAgentClient-Privacy'
-Expand-Archive -LiteralPath $zip -DestinationPath $client
-Set-Location $client
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -B .\companion.py
-```
-
-On subsequent visits run just these commands on the same PC.
-
-```powershell
-Set-Location (Join-Path $env:LOCALAPPDATA 'JobAgentClient-Privacy')
-.\.venv\Scripts\python.exe -B .\companion.py
-```
-
-An installed Microsoft Edge or Google Chrome is sufficient. The ZIP contains [setup instructions](job-agent/COMPANION.md) and the Python dependency list. Bundled Chromium is optional. To install it, run `.\.venv\Scripts\python.exe -m playwright install chromium` in the extracted folder.
-
-Automatic selection tries bundled Chromium, Microsoft Edge and Google Chrome on first use, then reuses the successful browser. To change your preference, stop the companion and run the following command in the same folder. Substitute `chrome`, `chromium` or `auto` for `edge` as needed. Selecting `auto` resets the remembered choice.
-
-```powershell
-.\.venv\Scripts\python.exe -B .\companion.py --browser edge
-```
-
-The preference is local to the Windows user. Each LinkedIn connection stays bound to its original browser until you choose **Switch** and sign in again. Existing Chromium profiles keep their original directory. New profiles use separate browser subdirectories. Browser startup messages appear in PowerShell and in **Live activity** for the LinkedIn worker. A failed launch never requires disabling security protections.
-
-For optional LinkedIn privacy on a Windows x64 PC, accept the first-launch Tor setup offer or run `./.venv/Scripts/python.exe -B ./companion.py --setup-tor` later. See [setup and offline installation](job-agent/COMPANION.md#optional-tor-for-linkedin). No Azure service or environment change is required. In the paired dashboard, select **Require Tor for LinkedIn** and the startup checkbox under **Network and Privacy Settings**, then **Save on this PC**. Wait for verification before connecting. Check **Live activity** for the result of the fresh verification at launch.
-
-1. Sign in to the website in the browser window opened by the companion. Keep that window and terminal open. Use this window for **Connect LinkedIn Account** and **Start Agent**. A separate login in a regular browser does not pair itself with this companion.
-2. Wait for **Personal browser online**. Save your profile and matching résumé. If the dashboard reports a busy browser, wait until the other workflow ends and try again. There is no automatic retry or background submission.
-3. Select **Connect LinkedIn Account**. If previously connected on Azure or another device, choose **Switch** to sign in locally. Complete LinkedIn sign-in and security checks yourself in the separate browser profile. Confirm the verified account and applicant information before starting. Only use workflows permitted by the platform.
-4. Monitor **Live activity** and use **Stop Agent** when needed. Answer unresolved questions and review and approve each submission yourself in your browser. **Disconnect** clears the server binding and removes the local profile on the companion's next idle sync. Offline devices cannot be wiped remotely. Sign out to end the dashboard session. Closing the companion also stops its local child.
+1. Use a private Windows x64 account. After publication choose **Download Job Agent** on the signed-in dashboard. Run **JobAgentSetup.exe** once. Close any older companion first. Choose the optional Tor component only if wanted.
+2. Launch from the shortcut or **Open Job Agent** and confirm the browser's external application prompt. Sign in through the window that Job Agent opens. The original tab has a separate session. Keep the paired window and app open. Automatic selection prefers installed Edge or Chrome, remembers the successful browser and supports optional **Install Chromium**.
+3. For optional privacy use **LinkedIn privacy** in the desktop app after sign-in. Select **Require Tor for LinkedIn** and authorize startup if wanted. Save and wait for a verified exit. To add the client later use **Set up Tor**. The website network panel remains hidden.
+4. Save your profile and matching résumé. Select **Connect LinkedIn Account** or **Switch** after changing computer, browser or network mode. Complete sign-in and security checks yourself. Confirm your applicant information before starting.
+5. Monitor **Live activity**, use **Stop Agent** when needed and approve submissions yourself. **Disconnect** clears the server binding and removes the local profile on the companion's next idle sync. Sign out to end the dashboard session. Closing the companion stops its worker.
+6. For troubleshooting, use the ZIP link and follow [COMPANION.md](job-agent/COMPANION.md). Do not share profiles, cookies or credentials.
 
 ## Operation and isolation
 
