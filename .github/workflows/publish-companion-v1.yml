@@ -1,0 +1,36 @@
+name: Publish verified Job Agent companion v1.0.0
+on:
+  push:
+    branches: [publish-companion-v1.0.0]
+    paths: ['.github/workflows/publish-companion-v1.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Retrieve and verify tested installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/jobagent-release"
+          cd "$RUNNER_TEMP/jobagent-release"
+          gh run download 49245962215 --repo "$GH_REPO" --name JobAgent-Windows-x64
+          test -f JobAgentSetup.exe
+          test -f JobAgentSetup.exe.sha256
+          expected=07890a5714d4e916ece97ea853943a269148d2f6fa17aa9139c700be8054ab67
+          actual=$(sha256sum JobAgentSetup.exe | cut -d' ' -f1)
+          test "$actual" = "$expected"
+          test "$(awk 'NR==1 {print $1}' JobAgentSetup.exe.sha256 | tr '[:upper:]' '[:lower:]')" = "$expected"
+      - name: Publish versioned release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/jobagent-release"
+          gh release create companion-v1.0.0 JobAgentSetup.exe JobAgentSetup.exe.sha256 --repo "$GH_REPO" --target 1774115a43af6227e604fd3db7b35bd8222adbf3 --title "Job Agent for Windows 1.0.0" --notes "Windows x64 one-click companion from successful build 49245962215. Installer is unsigned; Windows may warn or block it. Live LinkedIn and Tor connectivity have not been verified. Do not disable Windows security protections."
+          gh release view companion-v1.0.0 --repo "$GH_REPO" --json url,tagName,assets
