@@ -215,13 +215,17 @@
           <p id="linkedin-instructions" class="linkedin-instructions" hidden>Sign in and complete any security checks in your browser. Open LinkedIn Home to finish verification.</p>
           {% if config.PUBLIC_DEMO %}
           <p class="field-note" id="desktop-status" role="status">Checking your browser companion…</p>
-          <details>
-            <summary>Set up your personal browser</summary>
-            <p class="field-note"><a href="/api/desktop/download" download>Download the companion</a> on your own PC. Extract the ZIP into a new folder. With Python 3.11 or later, open PowerShell there and run</p>
-            <p class="field-note"><code>py -m venv .venv<br>.\.venv\Scripts\python -m pip install -r requirements.txt<br>.\.venv\Scripts\python companion.py</code></p>
-            <p class="field-note">Automatic (recommended) tries Chromium, Microsoft Edge and Google Chrome. Installed Edge or Chrome is enough. To save a preference, add <code>--browser edge</code>, <code>--browser chrome</code> or <code>--browser chromium</code> to the last command. Use <code>--browser auto</code> to reset.</p>
-            <p class="field-note">Sign in and use the dashboard in the window that opens. Keep it open while working. On future visits, run just the last command. Use Switch to reconnect LinkedIn on a different computer or browser.</p>
-          </details>
+          <p class="field-note">Install Job Agent once on your Windows PC. Open it, then sign in through the browser window it launches.</p>
+          <div class="linkedin-actions">
+            {% if installer_released %}
+            <a class="button primary small" id="download-job-agent" href="https://github.com/Mish57/AI-Job-Agent/releases/download/companion-v1.0.0/JobAgentSetup.exe">Download Job Agent</a>
+            {% else %}
+            <button class="button primary small" type="button" id="download-job-agent" disabled>Download Job Agent</button>
+            {% endif %}
+            <a class="button secondary small" id="open-job-agent" href="jobagent://open">Open Job Agent</a>
+          </div>
+          <p class="field-note" id="companion-help" role="status" hidden>Nothing opened? {% if installer_released %}Download Job Agent, run JobAgentSetup.exe and open Job Agent from the Start menu.{% else %}The installer has not been published yet. Use the ZIP and follow COMPANION.md.{% endif %}</p>
+          <p class="field-note">{% if not installer_released %}Windows installer pending. {% endif %}<a href="/api/desktop/download" download>Companion ZIP for troubleshooting</a></p>
           {% endif %}
           <div class="linkedin-actions">
             <button type="button" class="button primary small" id="linkedin-connect" disabled>Connect LinkedIn Account</button>

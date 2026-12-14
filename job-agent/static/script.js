@@ -703,10 +703,14 @@ startAgent.addEventListener("click", () => {
 });
 stopAgent.addEventListener("click", () => controlAgent("stop"));
 
+byId("open-job-agent")?.addEventListener("click", () => {
+  byId("companion-help").hidden = false;
+});
+
 function updateLinkedIn(account) {
   if (desktopStatus && typeof account.desktop_online === "boolean") {
     desktopStatus.textContent = desktopStatus.dataset.torBlocked === "true"
-      ? "Tor is required. Check Network and Privacy Settings before connecting."
+      ? "Tor is required. Check LinkedIn privacy in the Job Agent app before connecting."
       : account.desktop_busy ? "Browser busy. Wait for the current workflow to finish."
       : account.desktop_online ? "Personal browser online." : "Open the companion and sign in there to use your browser.";
   }

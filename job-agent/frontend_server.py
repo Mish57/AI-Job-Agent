@@ -695,7 +695,10 @@ def create_app(data_dir=None, worker_command=None, secret_key=None, *, public_de
 
     @app.get("/")
     def index():
-        return render_template("index.html", current_user=g.user)
+        # Only opt in after publishing and checking this exact release. Never
+        # render a configurable URL or redirect the user to an arbitrary host.
+        released = public_demo and os.environ.get("JOB_AGENT_COMPANION_RELEASE") == "companion-v1.0.0"
+        return render_template("index.html", current_user=g.user, installer_released=released)
 
     @app.get("/api/settings")
     def get_settings():

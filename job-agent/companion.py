@@ -27,7 +27,13 @@ from user_storage import AccountStore, BrowserBusy, browser_lease, end_process, 
 
 
 ORIGIN = "https://ai-job-agent-vm.tail89938f.ts.net"
-RUNNER = [sys.executable, "-B", "-u", str(Path(__file__).with_name("frontend_runner.py")), "--desktop"]
+def runner_command():
+    if getattr(sys, "frozen", False):
+        return [str(Path(sys.executable).with_name("JobAgentWorker.exe")), "--desktop"]
+    return [sys.executable, "-B", "-u", str(Path(__file__).with_name("frontend_runner.py")), "--desktop"]
+
+
+RUNNER = runner_command()
 
 
 # SHA-256 published in the Tor Project's sha256sums-signed-build.txt for this release.
@@ -59,7 +65,7 @@ class OptionalTor:
 
     def install(self):
         # Also accept the exact official archive placed beside the companion offline.
-        local = Path(__file__).with_name(BUNDLE)
+        local = Path(sys.executable if getattr(sys, "frozen", False) else __file__).with_name(BUNDLE)
         if local.is_file():
             with local.open("rb") as archive:
                 data = archive.read(64 * 1024 * 1024)
@@ -101,11 +107,13 @@ class OptionalTor:
                 return
         try:
             self.install()
-            print("Tor installed locally. Enable Tor and automatic startup in Network and Privacy Settings.")
+            print("Tor installed locally. Use --tor --tor-autostart to authorize startup for the next sign-in.")
+            return True
         except (requests.RequestException, OSError, RuntimeError) as error:
             reason = str(error) if isinstance(error, RuntimeError) else type(error).__name__
             print(f"Optional Tor setup failed ({reason}). See COMPANION.md for offline setup. "
                   "Your network preference has not changed.")
+            return False
 
     def start(self):
         # Called by NetworkHealth only after saved local startup authorization.
@@ -188,7 +196,7 @@ def tor_ready(job_id, health, sync):
         time.sleep(1)
 
 
-def session_transport(page, origin=ORIGIN, network=None):
+def session_transport(page, origin=ORIGIN, network=None, tick=None):
     """Use the dedicated dashboard context's cookie jar. Never inspect LinkedIn cookies."""
     def on_dashboard():
         return not page.is_closed() and urldefrag(page.url).url == origin + "/"
@@ -196,6 +204,8 @@ def session_transport(page, origin=ORIGIN, network=None):
     while not on_dashboard():
         if page.is_closed():
             raise ConnectionError("Dashboard closed.")
+        if tick:
+            tick()
         page.wait_for_timeout(300)
     csrf = page.locator('meta[name="csrf-token"]').get_attribute("content")
     headers = {"Origin": origin, "X-CSRF-Token": csrf, "X-Dashboard-Request": "1",
@@ -214,6 +224,8 @@ def session_transport(page, origin=ORIGIN, network=None):
         page.expose_binding("jobAgentPrivacy", local_settings)
 
     def sync(packet):
+        if tick:
+            tick()
         if not on_dashboard():
             raise ConnectionError("Dashboard closed or signed out.")
         response = page.context.request.post(origin + "/api/desktop/sync", data=packet, headers=headers,
@@ -268,6 +280,7 @@ def run_job(job, directory, sync, command=RUNNER, health=None):
             env["JOB_AGENT_TOR_PRIVACY"] = "1" if health.enabled else "0"
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                    text=True, encoding="utf-8", errors="replace", env=env,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                                    cwd=Path(__file__).resolve().parent, start_new_session=os.name != "nt")
         events = Queue()
 
@@ -417,6 +430,12 @@ class PersonalNetwork:
         return self.health.status(refresh=True)
 
 
+def open_dashboard(browser):
+    page = browser.new_page(no_viewport=True)
+    page.goto(ORIGIN + "/login", wait_until="domcontentloaded")
+    return page
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", choices=("auto", *BROWSERS),
@@ -440,8 +459,7 @@ def main():
         print("The dashboard and companion pairing use normal HTTPS. Privacy settings apply to LinkedIn.")
         browser = launch_browser(playwright, root, preference=args.browser)
         try:
-            page = browser.new_page()
-            page.goto(ORIGIN + "/login")
+            page = open_dashboard(browser)
             print("Sign in and use the dashboard in this window. Keep it open during your workflow.")
             sync = session_transport(page, network=personal)
             while True:

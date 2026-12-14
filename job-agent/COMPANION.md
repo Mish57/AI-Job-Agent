@@ -1,5 +1,17 @@
 # Job Agent personal browser companion
 
+## Windows app
+
+Once published, choose **Download Job Agent** from your dashboard and run **JobAgentSetup.exe**. Select optional Tor setup only if you want it. Open the shortcut or use **Open Job Agent** on the website. Sign in through the window that opens. Keep the app and this paired window open. Browser permissions or application control may require administrator assistance. Keep Windows security enabled.
+
+Automatic selection in the installed app tries the last successful browser, then installed Edge, Chrome and cached Playwright Chromium. Choose **Install Chromium** if needed. Change browser preference from the app, restart it and use **Switch** to change a connected browser. Diagnostics are available in the app until it exits.
+
+For optional Tor, use **Set up Tor** in the app or the installation wizard. After sign-in, choose **Require Tor for LinkedIn**, authorize startup if desired and choose **Save**. Wait for verification. Use **Switch** after a network change. Privacy controls live in the app. The website network panel stays hidden.
+
+Exit Job Agent before an upgrade or uninstall. Uninstall removes the app and shortcuts and leaves your private data in %LOCALAPPDATA%\AIJobAgentCompanion.
+
+## ZIP troubleshooting only
+
 Use a private Windows account and Python 3.11 or later. Close the old companion before upgrading. Extract the dashboard ZIP to a new folder and open PowerShell there. Keep the existing user data under %LOCALAPPDATA%\AIJobAgentCompanion.
 
 ```powershell
@@ -43,10 +55,10 @@ If the profile is locked, close the earlier companion and its browser windows. I
 
 On Windows x64 the first launch offers optional Tor setup if there is no local service. Choose **Yes** once to download the [Tor Project Expert Bundle](https://download.torproject.org/tor/) over normal HTTPS. The companion checks the [published SHA-256](https://dist.torproject.org/torbrowser/16.0.4/sha256sums-signed-build.txt) before saving the archive and before each start. There is no administrator prompt or system installation. Choose **No** to skip. An existing service or listener takes priority.
 
-1. Sign in to the dashboard window opened by the companion. In **Network and Privacy Settings** select **Require Tor for LinkedIn** and authorize automatic startup if needed. The existing startup checkbox also covers the optional local client. Select **Save on this PC**. The preference persists for this account on this Windows PC.
+1. For the ZIP, launch with `--tor --tor-autostart` to explicitly authorize automatic startup and enable Tor for the next signed-in account on this PC. Use `--tor --no-tor-autostart` to manage startup yourself. The preference persists.
 2. Wait for the Tor exit to verify. Choose **Connect LinkedIn Account**. For an existing connection after a network change, choose **Switch LinkedIn Account** instead. The companion rechecks the local service and Tor exit before opening the browser. **Live activity** shows progress and errors.
 3. Complete normal LinkedIn login and any security checks in the browser. Confirm the applicant information. The agent uses the same browser, profile and network mode. Review and approve each application yourself.
-4. To return to direct browsing, stop the workflow, clear the Tor and startup boxes, save and reconnect. No setting changes are accepted during a workflow.
+4. To return to direct browsing with the ZIP, stop the workflow, exit the companion and run it with `--no-tor --no-tor-autostart`. Reconnect after changing modes.
 
 Run the usual companion command on subsequent visits. To install later or retry a failed download, use the first command below. The other commands explicitly set the preference for the next signed-in account.
 

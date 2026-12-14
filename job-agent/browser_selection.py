@@ -1,5 +1,6 @@
 """Playwright launch policy shared by the dashboard companion and LinkedIn worker."""
 import os
+import sys
 from pathlib import Path
 
 from playwright.sync_api import Error as PlaywrightError
@@ -11,6 +12,11 @@ BROWSERS = {"chromium": "Playwright Chromium", "edge": "Microsoft Edge", "chrome
 CHANNELS = {"edge": "msedge", "chrome": "chrome"}
 SETTINGS = "browser-settings.json"
 BINDING = "linkedin-browser.json"
+
+# Frozen Playwright defaults to an empty directory inside the application.
+# Reuse the standard per-user cache for optional Chromium downloads.
+if getattr(sys, "frozen", False):
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(Path(os.environ["LOCALAPPDATA"]) / "ms-playwright"))
 
 
 class BrowserLaunchError(RuntimeError):
@@ -70,7 +76,7 @@ def launch_browser(playwright, settings_dir, *, preference=None, profile=None, v
         saved = {"preference": choice}
         write_json(settings_path, saved)
     first = saved.get("last") if choice == "auto" else choice
-    order = list(BROWSERS)
+    order = ["edge", "chrome", "chromium"] if getattr(sys, "frozen", False) else list(BROWSERS)
     if first in order:
         order.remove(first)
         order.insert(0, first)
