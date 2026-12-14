@@ -25,6 +25,13 @@ jobs:
         run: python -m pip install playwright playwright-stealth 'requests[socks]' beautifulsoup4 PyPDF2 python-dotenv 'flask>=3.1,<4' 'waitress>=3.0.2,<4'
       - name: Verify download package and desktop regressions
         run: python -m unittest -v test_public_deployment.PublicDeploymentTests.test_companion_download_is_self_contained test_public_deployment.PublicDeploymentTests.test_installer_only_offered_after_release test_desktop_app
+      - name: Test collapsed ZIP setup and existing dashboard pairing
+        env:
+          JOB_AGENT_TEST_INSTALLED_BROWSERS: '1'
+        run: |
+          python -m pip install cryptography
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest -v test_public_deployment.PublicDeploymentTests.test_companion_https_dashboard_and_logout
       - name: Exercise actual downloaded batch launcher twice
         env:
           JOB_AGENT_TEST_PYTHON_LAUNCHER: '1'

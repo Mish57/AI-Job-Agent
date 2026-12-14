@@ -703,10 +703,6 @@ startAgent.addEventListener("click", () => {
 });
 stopAgent.addEventListener("click", () => controlAgent("stop"));
 
-byId("open-job-agent")?.addEventListener("click", () => {
-  byId("companion-help").hidden = false;
-});
-
 function updateLinkedIn(account) {
   if (desktopStatus && typeof account.desktop_online === "boolean") {
     desktopStatus.textContent = desktopStatus.dataset.torBlocked === "true"

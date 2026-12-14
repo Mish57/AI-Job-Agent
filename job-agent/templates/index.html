@@ -215,16 +215,19 @@
           <p id="linkedin-instructions" class="linkedin-instructions" hidden>Sign in and complete any security checks in your browser. Open LinkedIn Home to finish verification.</p>
           {% if config.PUBLIC_DEMO %}
           <p class="field-note" id="desktop-status" role="status">Checking your browser companion…</p>
-          <p class="field-note">Windows: install approved Python 3.11 or later once, download and extract the companion ZIP, then double-click Start Job Agent.bat. Dependencies are installed automatically on first launch.</p>
-          <div class="linkedin-actions">
-            <a class="button primary small" id="download-job-agent" href="/api/desktop/download" download>Download Job Agent (ZIP)</a>
-            {% if installer_released %}
-            <a class="button secondary small" href="https://github.com/Mish57/AI-Job-Agent/releases/download/companion-v1.0.0/JobAgentSetup.exe">Optional Windows installer (unsigned)</a>
-            {% endif %}
-            <a class="button secondary small" id="open-job-agent" href="jobagent://open">Open installed EXE</a>
-          </div>
-          <p class="field-note" id="companion-help" role="status" hidden>The Open installed EXE link requires an approved installed Windows application. For the Python version, double-click Start Job Agent.bat in your extracted folder.</p>
-          <p class="field-note"><a href="https://www.python.org/downloads/windows/" target="_blank" rel="noopener noreferrer">Get Python for Windows</a>. Keep Windows security enabled and follow your computer's application policy.</p>
+          <details class="companion-setup" id="companion-setup">
+            <summary>{{ icon('monitor') }} <span>Set up your personal browser</span>{{ icon('chevron-right') }}</summary>
+            <div class="companion-setup-body">
+              <p class="field-note">One-time setup for Windows. Python 3.11 or later is required.</p>
+              <a class="button secondary small" id="download-job-agent" href="/api/desktop/download" download>{{ icon('file-text') }} Download companion ZIP</a>
+              <ol class="companion-steps">
+                <li>Extract the downloaded ZIP.</li>
+                <li>Double-click <strong>Start Job Agent.bat</strong>.</li>
+                <li>Sign in through the window it opens.</li>
+              </ol>
+              <p class="field-note">Dependencies install automatically on first launch. <a href="https://www.python.org/downloads/windows/" target="_blank" rel="noopener noreferrer">Get Python</a> if needed. Use only software permitted by your computer's security policy.</p>
+            </div>
+          </details>
           {% endif %}
           <div class="linkedin-actions">
             <button type="button" class="button primary small" id="linkedin-connect" disabled>Connect LinkedIn Account</button>
